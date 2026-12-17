@@ -104,8 +104,16 @@ def analyze(task):
     if (not isinstance(data["rows"], list) or not data["rows"]
             or type(data["total_rows"]) is not int or len(data["rows"]) != data["total_rows"]):
         raise ValueError("空结果或传入行数不符")
+    # A total uses one verified business key per row, without an artificial group.
+    if task["mode"] == "total":
+        keys = task.get("source_key")
+        if (task.get("source_agg") != "detail" or task.get("additive") is not True
+                or not isinstance(keys, list) or not keys
+                or any(k in task for k in ("period_field", "report_range", "compare_months"))):
+            raise ValueError("总计须使用同范围完整业务明细及唯一键")
+        task = dict(task, dimension=keys[0])
     x, y = task["dimension"], task["measure"]
-    if type(task["additive"]) is not bool or task["mode"] not in ("trend", "rank", "stats", "variance"):
+    if type(task["additive"]) is not bool or task["mode"] not in ("trend", "rank", "stats", "variance", "total"):
         raise ValueError("检查可加性和分析模式")
     # Default to one row per output label. Regroup only with a declared source grain.
     keys = task.get("source_key", [x])
@@ -167,7 +175,7 @@ def analyze(task):
                     continue
             elif not first <= month <= last:
                 continue
-        label = str(row[x]).strip()
+        label = None if task["mode"] == "total" else str(row[x]).strip()
         if task["mode"] == "trend":
             label = period_label(label, task)
         elif task["mode"] == "variance":
@@ -183,6 +191,9 @@ def analyze(task):
         raise ValueError("展示区间没有数据")
     numbers = list(values.values())
     result = {k: task[k] for k in ("mode", "title", "unit", "source", "grain", "measure", "dimension")}
+    if task["mode"] == "total":
+        del result["dimension"]
+        return dict(result, total=values[None], record_count=len(seen))
     if task["mode"] == "variance":
         result.update(variance(values, dict(task, range=pair)))
         return result

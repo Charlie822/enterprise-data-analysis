@@ -31,7 +31,9 @@
 
 明细分页直接请求 DataEase 目标页。使用已选列展示名排序，按投影顺序安排多列排序键，末项建议为唯一键。后续页保持过滤、列、排序和页大小一致。跨请求没有快照保证，数据变动时重新查询。
 
-## aggregate_dataset · 含税金额前十名
+## aggregate_dataset · 按单位汇总含税金额并取前十名
+
+以下聚合示例只用于用户已明确要求相应分组维度和统计指标的情形。文件交接本身不构成聚合需求。
 
 ```json
 {
@@ -58,7 +60,7 @@
 }
 ```
 
-## aggregate_dataset · 按月统计签约金额
+## aggregate_dataset · 仅用户明确要求时按月统计签约金额
 
 ```json
 {
@@ -68,7 +70,7 @@
 }
 ```
 
-day、month、quarter、year 均要求起止对齐周期首日，含起不含止。一次 MCP 请求最多 12 期，每期独立调用 DataEase 聚合，返回 period_start。月度趋势使用该列时，分析任务 dimension 填 period_start，time_bucket 沿用已核实原请求，business_timezone 填已核实业务时区。仅将月初日期在内存转为年月，range 与 report_range 保持 YYYY-MM，原始文件不改动。缺期不补零，历史状态另需对应快照。已有可信年月维度时优先直接 group_by，一次聚合即可完成。
+day、month、quarter、year 均要求起止对齐周期首日，含起不含止。一次 MCP 请求最多 12 期，每期独立调用 DataEase 聚合，返回 period_start。月度趋势使用该列时，分析任务 dimension 填 period_start，time_bucket 沿用已核实原请求，business_timezone 填已核实业务时区。仅将月初日期在内存转为年月，range 与 report_range 保持 YYYY-MM，原始文件不改动。缺期不补零，历史状态另需对应快照。仅在用户明确要求按月统计且已有可信年月维度时使用 group_by；普通趋势图默认从完整明细计算，不调用此示例。
 
 ## 返回值和边界
 
@@ -79,7 +81,19 @@ day、month、quarter、year 均要求起止对齐周期首日，含起不含止
 
 ## WeKnora 会话沙箱
 
-仅在已授权且代理工具声明 weknora_sandbox_file 时使用以下 aggregate_dataset 参数。直接连接 MCP 时不要发送该参数，也不要手填代理内部参数 scg_batch。
+仅在已授权且代理工具声明 weknora_sandbox_file 时使用以下参数。直接连接 MCP 时不要发送该参数，也不要手填代理内部参数 scg_batch。只问甲单位 11 月签约金额时，默认使用 query_dataset 的受控文件，按实际口径补齐固定条件。
+
+```json
+{
+  "dataset_id":"DEMO_CONTRACT",
+  "columns":["合同编号","含税金额"],
+  "filters":[{"field":"单位","op":"eq","value":"甲单位"},{"field":"签订日期","op":"between","value":["2026-11-01","2026-11-30"]}],
+  "limit":5000,
+  "weknora_sandbox_file":true
+}
+```
+
+用户明确要求“按单位汇总含税金额”且只需统计时，可使用以下 aggregate_dataset 参数。
 
 ```json
 {

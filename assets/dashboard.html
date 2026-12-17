@@ -193,7 +193,7 @@ footer{display:block;font-size:12px;padding-inline:1%}
 <h1 id="title"></h1></div><div class="tools"><span id="clock"></span><button id="full">全屏</button></div>
 </header>
 <main>
-<div class="toolbar"><div class="meta"><p id="context"></p><p id="scope"></p></div><nav id="filters"></nav></div>
+<div class="toolbar"><div class="meta"><p id="context"></p><p id="scope" aria-live="polite"></p></div><nav id="filters"></nav></div>
 <div id="cards"></div><div id="grid"></div><footer id="source"></footer>
 </main>
 <dialog id="modal" aria-labelledby="caption">
@@ -211,7 +211,7 @@ const total=xs=>xs.length&&!xs.includes(null)?xs.reduce((s,n)=>s+n,0):null
 const col=f=>info.fields.indexOf(f), amount=info&&col(info.value), group=info&&col(d.dimension)
 const label=(r,k)=>info?r[col(k)]:r.label
 const raw=info?info.records:d.rows, selected=new Map(), options=new Map()
-let rows=[], filtered=[], focusLabel=null, cards=[]
+let scope='', rows=[], filtered=[], focusLabel=null, cards=[]
 document.body.className=d.theme
 document.title=$('title').textContent=d.heading
 $('context').textContent=d.title+' · '+d.metric+'（'+unit+'）'+(variance?' · '+d.periods.join(' → '):'')
@@ -297,7 +297,7 @@ function aggregate(){
 function refresh(){
  focusLabel=null
  document.querySelectorAll("nav summary").forEach((el,i)=>el.classList.toggle("filtered",selected.get(d.filters[i]).size>0))
- $('scope').textContent=[...selected].filter(([,s])=>s.size).map(([k,s])=>k+'：'+[...s].map(x=>x||'（空）').join('、')).join(' ｜ ')||'全部数据'
+ $('scope').textContent=scope=[...selected].filter(([,s])=>s.size).map(([k,s])=>k+'：'+[...s].map(x=>x||'（空）').join('、')).join(' ｜ ')||'全部数据'
  rows=aggregate()
  if(!rows.some(r=>r.value!=null||r.base!=null||r.current!=null)){
   $('cards').innerHTML='';$('grid').innerHTML='<section>当前范围暂无数据</section>';return
@@ -410,12 +410,24 @@ function draw(){
   if(desktop)paginate(el)
  })
 }
-let fields, records, sort=-1,direction=1,page=0
+let records, sort=-1,direction=1,page=0
 let comparison
 function openRows(name,r,period,change=false,part){
  comparison=change&&r.diff!=null?[r.previous,r.label]:null
  const matches=k=>!r||(comparison?comparison.includes(k):k===r.label)
  focusLabel=r?.label
+ document.querySelectorAll('[data-part]').forEach(el=>el.classList.toggle('active',components[el.dataset.part][0]===part))
+ document.querySelectorAll('[data-i]').forEach(el=>el.classList.toggle('active',rows[el.dataset.i].label===focusLabel))
+ $('scope').textContent=scope
+ if(!info){
+  $('scope').textContent='仅有统计汇总，未提供逐笔业务明细 ｜ '+name+' ｜ '+scope
+  return
+ }
+ records=filtered.filter(x=>(part==null||x[col(d.structure)]===part)&&matches(x[group])&&(period==null||x[col(info.period)]===d.periods[period]))
+ if(!records.length){
+  $('scope').textContent='当前分组无匹配业务记录 ｜ '+name+' ｜ '+scope
+  return
+ }
  const key=part==null?d.dimension:d.structure
  const choices=comparison||[part??focusLabel]
  $('isolate').hidden=choices[0]==null||!selected.has(key)
@@ -428,17 +440,9 @@ function openRows(name,r,period,change=false,part){
   $('modal').close()
   refresh()
  }
- document.querySelectorAll('[data-part]').forEach(el=>el.classList.toggle('active',components[el.dataset.part][0]===part))
- document.querySelectorAll('[data-i]').forEach(el=>el.classList.toggle('active',rows[el.dataset.i].label===focusLabel))
- $('caption').textContent=(comparison?comparison.join(' → ')+' · 差额 '+fmt(r.diff):name)+' · '+(info?'业务明细':'分组依据')
- $('basis').textContent=$('scope').textContent+' ｜ '+d.metric+'（'+unit+'）'+(info?'':' ｜ 未提供逐笔明细')
- if(info){
-  fields=info.fields
-  records=filtered.filter(x=>(part==null||x[col(d.structure)]===part)&&matches(x[group])&&(period==null||x[col(info.period)]===d.periods[period]))
- }else{
-  fields=[d.dimension,...(variance?(period==null?[...d.periods,'差额']:[d.periods[period]]):[d.metric])]
-  records=rows.filter(x=>matches(x.label)).map(x=>[x.label,...(variance?(period==null?[x.base,x.current,x.value]:[[x.base,x.current][period]]):[x.value])])
- }
+ $('caption').textContent=(comparison?comparison.join(' → ')+' · 差额 '+fmt(r.diff):name)+' · 业务明细'
+ $('basis').textContent=scope+' ｜ '+d.metric+'（'+unit+'）'
+ $('records').scrollLeft=0
  $('search').value='';page=0;sort=-1;direction=1;showPage();$('modal').showModal();$('close').focus()
 }
 function showPage(){
@@ -452,18 +456,18 @@ function showPage(){
  if(list.length&&d.additive){
   if(comparison){
    for(const month of comparison){
-    const subset=list.filter(r=>r[info?group:0]===month)
-    count+=' ｜ '+month+' '+fmt(total(subset.map(r=>r[info?amount:1])))
+    const subset=list.filter(r=>r[group]===month)
+    count+=' ｜ '+month+' '+fmt(total(subset.map(r=>r[amount])))
    }
   }else if(variance){
-   d.periods.forEach((p,i)=>{
-    const values=info?list.filter(r=>r[col(info.period)]===p).map(r=>r[amount]):fields.includes(p)?list.map(r=>r[fields.indexOf(p)]):[]
+   d.periods.forEach(p=>{
+    const values=list.filter(r=>r[col(info.period)]===p).map(r=>r[amount])
     if(values.length)count+=' ｜ '+p+' '+fmt(total(values))
    })
-  }else count+=' ｜ 合计 '+fmt(total(list.map(r=>r[info?amount:1])))+unit
+  }else count+=' ｜ 合计 '+fmt(total(list.map(r=>r[amount])))+unit
  }
  $('count').textContent=count
- $('records').innerHTML=table(fields,list.slice(page*10,page*10+10).map(row=>'<tr>'+row.map(x=>'<td>'+esc(typeof x==='number'?fmt(x):x??'—')+'</td>').join('')+'</tr>').join(''),true)
+ $('records').innerHTML=table(info.fields,list.slice(page*10,page*10+10).map(row=>'<tr>'+row.map(x=>'<td>'+esc(typeof x==='number'?fmt(x):x??'—')+'</td>').join('')+'</tr>').join(''),true)
 }
 $('search').oninput=()=>{page=0;showPage()}
 $('prev').onclick=()=>{page--;showPage()}
@@ -481,7 +485,7 @@ document.onclick=e=>{
  }else if(t.hasAttribute('data-card')){
   const [name,,r,p,change]=cards[t.dataset.card];openRows(name,r,p,change)
  }else{
-  const r=rows[t.dataset.i];openRows(r.label,r,null,t.dataset.change==='true')
+  const r=rows[t.dataset.i];openRows(r.label,r,null,t.dataset.change==='true'||(trend&&e.target.cellIndex>=2&&t.cells?.length===4))
  }
 }
 document.onkeydown=e=>{if(e.key==='Enter'&&e.target.matches('tr[data-i],g[data-i],circle[data-i],circle[data-part]'))e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}

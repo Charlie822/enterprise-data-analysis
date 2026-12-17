@@ -144,14 +144,55 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--title", default="企业经营分析驾驶舱")
     parser.add_argument("--logo")
-    parser.add_argument("--detail", type=Path)
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--detail", type=Path)
+    inputs.add_argument("--response", type=Path, help="受控明细响应，首个位置参数改为分析任务")
     parser.add_argument("--config", type=Path)
     args = parser.parse_args()
     if args.output.suffix.lower() != ".html":
         parser.error("输出文件须为 .html")
-    report = json.loads(args.report.read_text(encoding="utf-8-sig"), parse_float=Decimal)
     def read(path):
         return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal) if path else None
 
-    args.output.write_text(render(report, args.title, args.logo, read(args.detail),
-                                  read(args.config)), encoding="utf8")
+    config = read(args.config) or {}
+    if args.response:
+        from analyze import analyze, load_task, month_bounds, month_id, period_label
+
+        task = load_task(args.report, args.response)
+        keys = task.get("source_key")
+        if (task.get("source_agg") != "detail" or not isinstance(keys, list) or len(keys) != 1
+                or not isinstance(keys[0], str) or not keys[0].strip()
+                or task.get("mode") not in {"trend", "rank", "stats", "variance"}
+                or "analyses" in task or not config.get("fields")):
+            parser.error("请指定单个明细分析任务、业务唯一键及获准展示的 fields")
+        report = analyze(task)
+        result = task["result"]
+        fields = config["fields"]
+        if (not isinstance(fields, list)
+                or any(not isinstance(f, str) or not f.strip() for f in fields)
+                or len(set(fields)) != len(fields)):
+            parser.error("fields 须为无重复的非空字段名数组")
+        if any(result["columns"].count(f) != 1 for f in fields):
+            parser.error("展示字段须在原始明细中存在且唯一")
+        records = result["rows"]
+        period = task.get("period_field")
+        if report["mode"] in {"rank", "stats"} and period:
+            _, _, first, last = month_bounds(task)
+            records = [row for row in records
+                       if first <= month_id(period_label(row[period], task)) <= last]
+        elif report["mode"] == "variance" and period:
+            pair = task.get("compare_months", task["range"])
+            records = [row for row in records if period_label(row[period], task) in pair]
+        measure = task["measure"]
+        if measure == "*":
+            measure = "记录数"
+            if measure in result["columns"] or measure in fields:
+                parser.error("记录数与原始列重名")
+            records = [dict(row, 记录数=1) for row in records]
+            fields = [*fields, measure]
+        detail = dict(complete=True, total_rows=len(records), fields=fields,
+                      key=keys[0], value=measure, rows=records,
+                      period=period if report["mode"] == "variance" else None)
+    else:
+        report, detail = read(args.report), read(args.detail)
+    args.output.write_text(render(report, args.title, args.logo, detail, config), encoding="utf8")
