@@ -1,6 +1,6 @@
 # 从 MCP 返回到沙箱
 
-先核对实际请求和交付方式，异常时依据[结果核验](validation.md)处理。工具返回的已核验单值与简单明细直接展示。需要统计时由脚本复用同一份完整授权明细计算；只有用户明确要求分组统计且已取得获准分组结果时，才可在该结果上继续计算。不得将截断结果改标为完整。
+按[取数规则](../SKILL.md)选择来源。新取数据前先确定交接方式。明细计算使用受控文件，已核验的有限预览可直接展示。异常按[结果核验](validation.md)处理。
 
 **同一份结果可多次分析。** analyze.py 每个任务输出一个维度和一个度量。不同任务复用同一个已核验的原始文件和平台摘要，分别写入不同输出文件，按标签和时点对齐。绘图直接使用对应分析结果。
 
@@ -57,7 +57,7 @@
 
 ## 选择数据交接方式
 
-**受控文件优先**。若平台已将本次获准响应原样保存到会话隔离目录，并通过可信通道提供同次请求的 SHA-256，核对请求标识、主体、过滤条件、快照及结果列。将下例中的 result 整段去掉，改填 result_sha256 为平台给出的 64 位小写十六进制摘要。把原始 JSON 响应文件作为第三个路径参数。先校验原始字节再解析，避免模型逐行重写。摘要只验证文件内容一致性，不能证明权限和口径正确。不能让模型或脚本从待验文件自行生成预期摘要。第一阶段由 WeKnora 后端保存 MCP 的 JSON 文本。调用前在已声明该参数的查询工具中设置 weknora_sandbox_file=true。工具输出应包含 delivery=sandbox_file、complete=true、正整数 row_count、预期 columns、当前输入目录内的 file_path 及 result_sha256。核对当前调用与会话对应后，仅生成分析任务文件，不复制结果行。命令中的 response.json 应替换为返回的 file_path。不要把原始响应或逐行中间结果打印到工具输出。交付用户的图表单独写入沙箱输出目录。
+**受控文件优先**。若平台已将本次获准响应原样保存到会话隔离目录，并通过可信通道提供同次请求的 SHA-256，核对请求标识、主体、过滤条件、快照及结果列。将下例中的 result 整段去掉，改填 result_sha256 为平台给出的 64 位小写十六进制摘要。把原始 JSON 响应文件作为第三个路径参数。先校验原始字节再解析，避免模型逐行重写。摘要只验证文件内容一致性，不能证明权限和口径正确。不能让模型或脚本从待验文件自行生成预期摘要。第一阶段由 WeKnora 后端保存 MCP 的 JSON 文本。仅当指定服务的查询工具实际声明布尔参数 weknora_sandbox_file 时，才在该次查询中传 true。经 call_mcp_tool 调用时放入 arguments。工具输出应包含 delivery=sandbox_file、complete=true、正整数 row_count、预期 columns、当前输入目录内的 file_path 及 result_sha256。核对当前调用与会话对应后，仅生成分析任务文件，不复制结果行。命令中的 response.json 应替换为返回的 file_path。不要把原始响应或逐行中间结果打印到工具输出。交付用户的图表单独写入沙箱输出目录。
 
 摘要不符、文件丢失、会话变化或投递失败时停止分析，禁止使用旧文件、自动改查明文或自行修改摘要。新版代理与服务协商后可跳过内联字符预算，仍限完整非空结果且不超过 1 MiB。不能与分页组合，见[调用示例](mcp-examples.md)。
 
@@ -116,6 +116,6 @@ python3 scripts/visualize.py result.json chart.png
 }
 ```
 
-除上述明细计数外，dimension 和 measure 须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 stats、rank、trend 或 [variance](comparison.md)。
+total 省略 dimension，明细行数使用 measure="*"，其余维度和度量须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 total、stats、rank、trend 或 [variance](comparison.md)。
 
 结果 rows 中 label 与 value 对应各组，十进制数值可能以字符串保留精度，百分数已乘 100，缺失为 null。保留原值计算，展示再换算。图表如需业务列名可在核对后设置 display_name，不更改输入列。

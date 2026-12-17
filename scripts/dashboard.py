@@ -175,8 +175,8 @@ if __name__ == "__main__":
         if any(result["columns"].count(f) != 1 for f in fields):
             parser.error("展示字段须在原始明细中存在且唯一")
         records = result["rows"]
-        period = task.get("period_field")
-        if report["mode"] in {"rank", "stats"} and period:
+        period = task["dimension"] if report["mode"] == "trend" else task.get("period_field")
+        if report["mode"] in {"trend", "rank", "stats"} and "report_range" in task:
             _, _, first, last = month_bounds(task)
             records = [row for row in records
                        if first <= month_id(period_label(row[period], task)) <= last]
