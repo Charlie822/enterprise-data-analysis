@@ -6,17 +6,55 @@ from decimal import Decimal
 from pathlib import Path
 
 
-def render(report, title, logo=None):
+def prepare_detail(detail, data):
+    fields = detail["fields"]
+    key, group, value = detail["key"], data["dimension"], detail["value"]
+    period = detail.get("period") if data["mode"] == "variance" else None
+    required = [key, group, value] + ([period] if data["mode"] == "variance" else [])
+    if (not isinstance(fields, list) or not all(isinstance(f, str) and f.strip() for f in fields)
+            or len(set(fields)) != len(fields) or not set(required) <= set(fields)
+            or value in (group, key, period)):
+        raise ValueError("核对获准列、唯一键、维度、数值及期间字段")
+    rows = detail["rows"]
+    if detail.get("complete") is not True or detail.get("total_rows") != len(rows):
+        raise ValueError("明细完整性未确认或记录数不符")
+    periods = data.get("periods", [None])
+    measures = ["base", "current"] if period else ["value"]
+    expected = {(r["label"], month): Decimal(str(r[f])) for r in data["rows"]
+                for month, f in zip(periods, measures) if r[f] is not None}
+    seen, totals, records = set(), {}, []
+    for row in rows:
+        if any(not isinstance(row.get(f), (str, int, Decimal)) or isinstance(row[f], bool)
+               or not str(row[f]).strip() for f in required):
+            raise ValueError("关键字段缺失或类型错误")
+        identifier = str(row[key]).strip()
+        if identifier in seen:
+            raise ValueError("明细唯一键重复")
+        seen.add(identifier)
+        bucket = (str(row[group]).strip(), str(row[period]).strip() if period else None)
+        amount = Decimal(str(row[value]))
+        if not amount.is_finite() or bucket not in expected:
+            raise ValueError("明细数值无效或超出报表范围")
+        totals[bucket] = totals.get(bucket, 0) + amount
+        if any(isinstance(row.get(f), (list, dict)) for f in fields):
+            raise ValueError("交付列仅允许标量")
+        records.append([str(row[f]).strip() if row.get(f) is not None else "" for f in fields])
+    if totals != expected:
+        raise ValueError("明细与报告分组金额或期间不一致")
+    return dict(fields=fields, records=records, value=value, period=period)
+
+
+def render(report, title, logo=None, detail=None, config=None):
     mode = report["mode"]
     if mode not in {"trend", "rank", "stats", "variance"}:
         raise ValueError("未知分析模式")
     if not title.strip() or len(title) > 22:
         raise ValueError("请提供 1–22 字的看板标题")
     fields = {
-        "trend": ("value", "mom_delta", "mom_pct", "ma3", "cumulative"),
-        "rank": ("value", "rank", "share_pct", "cumulative_pct"),
-        "stats": ("value", "outlier"),
-        "variance": ("delta", "base", "current", "change_pct")
+        "trend": ("value",),
+        "rank": ("value",),
+        "stats": ("value",),
+        "variance": ("delta", "base", "current")
     }[mode]
     data = {k: report[k] for k in ("title", "unit", "mode", "source", "grain", "dimension")}
     data["metric"] = report.get("display_name") or report["measure"]
@@ -27,17 +65,68 @@ def render(report, title, logo=None):
         item = {"label": str(row["label"])}
         for f in fields:
             v = row.get(f)
-            if v is not None and f != "outlier":
+            if v is not None:
                 number = Decimal(str(v))
                 if not number.is_finite() or abs(number) > 9007199254740991:
                     raise ValueError("数值不适合浏览器展示，请核对单位或使用精确表格")
             item[f] = v
         rows.append(item)
-    if len(rows) < 2 or len({r["label"] for r in rows}) != len(rows):
-        raise ValueError("看板需要至少两项且标签唯一")
-    if not any(r[fields[0]] is not None for r in rows):
-        raise ValueError("无可展示数值")
+    if len({r["label"] for r in rows}) != len(rows):
+        raise ValueError("分组标签须唯一")
+    data["additive"] = report.get("additive", mode == "variance" or "total" in report or
+                                  any("cumulative" in r for r in report["rows"]))
+    if mode == "variance" and any(Decimal(str(r["current"])) - Decimal(str(r["base"]))
+                                  != Decimal(str(r["delta"])) for r in rows):
+        raise ValueError("两期差额不一致")
     data["rows"] = rows
+    config = config or {}
+    defaults = {"trend": ["line", "change", "rank", "table"],
+                "rank": ["bar", "donut", "rank", "table"],
+                "variance": ["change", "rank", "table"], "stats": ["bar", "rank", "table"]}
+    panels = config.get("panels", defaults[mode])
+    theme = config.get("theme", "dark")
+    if (theme not in ("dark", "light") or not isinstance(panels, list) or not panels
+            or not set(panels) <= {"line", "bar", "donut", "change", "table", "rank", "structure"}
+            or ("change" in panels and mode not in ("variance", "trend"))):
+        raise ValueError("核对主题、图表类型与分析模式")
+    wide = config.get("wide", [])
+    if not isinstance(wide, list) or not set(wide) <= set(panels):
+        raise ValueError("通栏组件必须已列在 panels 中")
+    data.update(theme=theme, panels=panels, wide=wide)
+    allowed = {data["dimension"]}
+    if detail is not None:
+        if data["additive"] is not True:
+            raise ValueError("明细再汇总需要可加指标")
+        info = data["detail"] = prepare_detail(detail, data)
+        allowed.update(set(info["fields"]) - {info["value"], info["period"]})
+    filters = config.get("filters", [data["dimension"]])
+    if not isinstance(filters, list) or not set(filters) <= allowed:
+        raise ValueError("筛选字段须来自已交付维度")
+    data["filters"] = list(dict.fromkeys([data["dimension"], *filters]))
+    if "structure" in panels:
+        if detail is None or mode == "variance" or config.get("structure") not in allowed:
+            raise ValueError("构成图需要同一期间口径的明细维度")
+        data["structure"] = config["structure"]
+        if data["structure"] not in data["filters"]:
+            data["filters"].append(data["structure"])
+
+    # Use exact integer minor units for browser aggregation.
+    values = [Decimal(str(r[f])) for r in rows for f in
+              (["base", "current"] if mode == "variance" else ["value"]) if r[f] is not None]
+    if detail is not None:
+        index = info["fields"].index(info["value"])
+        values.extend(Decimal(r[index]) for r in info["records"])
+    digits = max([0] + [-v.as_tuple().exponent for v in values])
+    if digits > 15 or sum(map(abs, values)) * 10**digits > 2**53 - 1:
+        raise ValueError("请调整展示单位或精度后再生成看板")
+    data["digits"] = digits
+    for r in rows:
+        for f in (["base", "current"] if mode == "variance" else ["value"]):
+            if r[f] is not None:
+                r[f] = int(Decimal(str(r[f])) * 10**digits)
+    if detail is not None:
+        for r in info["records"]:
+            r[index] = int(Decimal(r[index]) * 10**digits)
     data["heading"] = title
     if logo:
         image = Path(logo).read_bytes()
@@ -55,8 +144,14 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--title", default="企业经营分析驾驶舱")
     parser.add_argument("--logo")
+    parser.add_argument("--detail", type=Path)
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
     if args.output.suffix.lower() != ".html":
         parser.error("输出文件须为 .html")
     report = json.loads(args.report.read_text(encoding="utf-8-sig"), parse_float=Decimal)
-    args.output.write_text(render(report, args.title, args.logo), encoding="utf8")
+    def read(path):
+        return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal) if path else None
+
+    args.output.write_text(render(report, args.title, args.logo, read(args.detail),
+                                  read(args.config)), encoding="utf8")

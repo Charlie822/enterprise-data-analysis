@@ -30,7 +30,7 @@ description: 企业问数分析。在首次调用企业数据 MCP 前用于判�
 
 先判断用户要看数值、比较变化、定位差异还是展示看板。普通查数直接回答。需要解释变动时读[两期差异分析](references/comparison.md)，先核对基期、口径和样本覆盖，再区分增长项、抵消项和无法判断的原因。交付前复查量级、单位、分母、缺失组和快照，异常值保留并提示复核。
 
-请求看板、大屏或驾驶舱时读[企业看板与图表](references/visualization.md)，优先调用 scripts/dashboard.py 生成本地单文件 HTML，保留上海建工与羿云科技联名样式。只使用获准交付的分析结果。普通图表继续用 visualize.py。不得为补齐面板虚构数字、地图或扩大取数范围。
+请求看板、大屏或驾驶舱时读[企业看板与图表](references/visualization.md)，先确定分析目标、筛选维度、指标口径和可穿透范围。按场景自由组合图表与布局，默认使用上海建工与羿云科技联名样式。优先用 scripts/dashboard.py 生成离线 HTML。筛选须实际过滤并联动重算，点击查看对应依据。仅在授权且逐组核对一致时嵌入必要明细，否则说明仅有汇总。普通图表继续用 visualize.py。不得为补齐面板虚构数字、地图或扩大取数范围。
 
 ## 在取数前选择交付方式
 
@@ -50,7 +50,7 @@ description: 企业问数分析。在首次调用企业数据 MCP 前用于判�
 |需要构造分组、跨期或非常规聚合参数|[aggregate.md](references/aggregate.md) 核对源端计算能力和限制|
 |混合交付、结果异常或不完整|[validation.md](references/validation.md) 逐项决定补查或暂停|
 |需要二次计算或图表|按[processing.md](references/processing.md)核对来源、交接和统计范围，再按需读[统计](references/statistics.md)、[比较](references/comparison.md)、[绘图](references/visualization.md)|
-|用户要求 Word、DOCX、签字版或可编辑报告|按[Word 报告规范](references/report.md)组织已核验数据，执行 scripts/word_report.py，保留企业封面和空白签字页。普通问答无需生成文件|
+|智能报告、Word、DOCX、签字版或公文式报告|按[报告规范](references/report.md)区分企业签字版与公文正文稿。需要文件时执行 scripts/word_report.py，公文稿加 --style official。普通问答无需生成文件|
 |正式报告、多部分交付或部分失败|[report.md](references/report.md) 说明每个交付项的证据与限制|
 
 ## 每次回答前核验
