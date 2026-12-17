@@ -123,8 +123,11 @@ def verify_receipt(task):
             raise ValueError("来源聚合不符或指标不可加")
         if task["dimension"] not in keys:
             raise ValueError("分组维度未获核实")
-    return {k: receipt[k] for k in ("scope_hash", "request_id", "dataset_id", "rule_version",
-                                      "mapping_version", "snapshot_id", "metric_codes")}
+    provenance = {k: receipt[k] for k in ("scope_hash", "request_id", "dataset_id", "rule_version",
+                                           "mapping_version", "snapshot_id", "metric_codes")}
+    if "organization_scope" in receipt:
+        provenance["organization_scope"] = receipt["organization_scope"]
+    return provenance
 
 
 def breakdown(task, provenance):
