@@ -127,6 +127,39 @@ def verify_receipt(task):
                                       "mapping_version", "snapshot_id", "metric_codes")}
 
 
+def breakdown(task, provenance):
+    """Count complete detail rows by exact field combinations after local selection."""
+    data = task["result"]
+    keys, groups, where = task.get("source_key"), task.get("dimensions"), task.get("where", {})
+    if (task.get("source_agg") != "detail" or task.get("measure") != "*" or task.get("additive") is not True
+            or not isinstance(keys, list) or not keys or not isinstance(groups, list) or not groups
+            or not isinstance(where, dict) or not isinstance(data["columns"], list)
+            or any(k in task for k in ("dimension", "expected_total", "report_range", "period_field", "compare_months"))):
+        raise ValueError("交叉计数须使用完整明细、唯一键和分组字段")
+    if (any(not isinstance(f, str) or not f or data["columns"].count(f) != 1 for f in keys + groups + list(where))
+            or len(set(keys)) != len(keys) or len(set(groups)) != len(groups)):
+        raise ValueError("明细键、筛选列或分组列缺失或重复")
+    for values in where.values():
+        if not isinstance(values, list) or not values or any(
+                v is None or isinstance(v, (dict, list, bool)) or not str(v).strip() for v in values):
+            raise ValueError("本地筛选须使用非空的精确值数组")
+    seen, counts = set(), {}
+    for row in data["rows"]:
+        key = tuple(str(row[k]).strip() for k in keys)
+        if not all(key) or any(row[k] is None for k in keys) or key in seen:
+            raise ValueError("原始键为空或重复")
+        seen.add(key)
+        if any(row[f] not in values for f, values in where.items()):
+            continue
+        group = tuple(row[f] for f in groups)
+        counts[group] = counts.get(group, 0) + 1
+    result = {k: task[k] for k in ("mode", "title", "unit", "source", "grain", "measure", "dimensions")}
+    result.update(provenance)
+    return dict(result, where=where, source_rows=len(seen), total=sum(counts.values()),
+                rows=[{"group": dict(zip(groups, group)), "value": count}
+                      for group, count in sorted(counts.items(), key=lambda item: -item[1])])
+
+
 def analyze(task):
     data = task["result"]
     if data.get("ok") is not True or any(data.get(k) is not False for k in
@@ -138,6 +171,10 @@ def analyze(task):
             or type(data["total_rows"]) is not int or len(data["rows"]) != data["total_rows"]):
         raise ValueError("空结果或传入行数不符")
     provenance = verify_receipt(task)
+    if task["mode"] == "breakdown":
+        return breakdown(task, provenance)
+    if "where" in task or "dimensions" in task:
+        raise ValueError("本地多选和交叉维度仅适用于 breakdown")
     # A total uses one verified business key per row, without an artificial group.
     if task["mode"] == "total":
         keys = task.get("source_key")

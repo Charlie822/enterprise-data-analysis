@@ -28,6 +28,24 @@
 
 复核本月趋势值与完整排名合计、两期分组净变化与趋势同比差额。只在同口径、同单位且数据齐全时对账。解释时标出主要拉动、抵消和潜在异常，明确统计对象是单位还是单笔。缺月、缺组或不相符时先按[结果核验](validation.md)处理。
 
+## 风险概览示例
+
+以下为批量任务片段。将 analyses 合入同一次投递的任务，按真实字段替换。共享层提供平台摘要、来源等凭证信息，设 source_agg 为 detail、source_key 为经确认的行唯一键数组、measure 为星号、additive 为 true，单位沿用已核实的记录单位。示例假设这些列以及重要、负面两个值均已核实。
+
+```json
+{
+  "analyses": [
+    {"mode":"rank","dimension":"event_type"},
+    {"mode":"rank","dimension":"company_name"},
+    {"mode":"breakdown","dimensions":["importance","sentiment"]},
+    {"mode":"breakdown","dimensions":["company_name"],"where":{"importance":["重要"],"sentiment":["负面"]}},
+    {"mode":"breakdown","dimensions":["event_type","event_subtype"],"where":{"importance":["重要"],"sentiment":["负面"]}}
+  ]
+}
+```
+
+breakdown 只对完整明细做记录计数。dimensions 指定分组列，where 在本地按精确值数组筛选，同列任选、跨列同时满足。每个任务分别保留完整来源行数 source_rows、子集条件 where、命中数 total 和各组计数 rows。筛选不修改原文件或查询范围摘要。空子集返回空组，缺失分组值单列说明。子集只与同条件结果对账，不能当作全量。此模式供核对和表格使用，不直接交给绘图脚本。案件去重须另用已审业务键及获准计算方式。
+
 ## 从同一文件切换分析维度
 
 默认每个 dimension 值只能出现一次。确认输入完整、各行互斥、度量可加后，在分析任务中设置 additive=true，并同时提供以下两项。它们只用于沙箱，不传给 MCP。
@@ -116,7 +134,7 @@ python3 scripts/visualize.py result.json chart.png
 }
 ```
 
-total 省略 dimension，明细行数使用 measure="*"，其余维度和度量须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 total、stats、rank、trend 或 [variance](comparison.md)。
+total 省略 dimension，明细行数使用 measure="*"，其余维度和度量须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 breakdown、total、stats、rank、trend 或 [variance](comparison.md)。
 
 结果 rows 中 label 与 value 对应各组，十进制数值可能以字符串保留精度，百分数已乘 100，缺失为 null。保留原值计算，展示再换算。图表如需业务列名可在核对后设置 display_name，不更改输入列。
 
