@@ -6,4 +6,4 @@
 - filters 为对象数组，每项含 field、op、value。eq、gt、gte、lt、lte、contains 接受单值，in 传非空数组，between 传有序的两个端点。按字段类型传数值或字符串，编码保留前导零。不得将数组编码成字符串。
 - 同时落实主体编码、组织、时间和口径固定条件。各项需同时成立，同字段多选用 in。含义无法表达时请求受控视图，不拼 SQL、不传未知参数。contains 仅用于用户明确要求的模糊查找，不能代替已确认主体编码。
 - 日期型按已核实的范围语义使用 between，时间戳按业务时区使用起点 gte 与次期起点 lt。历史状态需对应快照。用户范围与权限独立校验。
-- 新版 limit 为 1–5000。指定排序用 order_by，翻页另传 page 和 page_size 并省略 limit。按当前工具声明使用[调用示例](mcp-examples.md)，不传 offset、游标或任意公式。异常按[结果核验](validation.md)区分请求构造问题与返回异常。
+- 普通查询 limit 为 1–5000。受控明细文件的上限按[投递能力](mcp-examples.md)确定。指定排序用 order_by，翻页另传 page 和 page_size 并省略 limit。按当前工具声明使用[调用示例](mcp-examples.md)，不传 offset、游标或任意公式。异常按[结果核验](validation.md)区分请求构造问题与返回异常。

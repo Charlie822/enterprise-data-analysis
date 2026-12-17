@@ -74,21 +74,23 @@ day、month、quarter、year 均要求起止对齐周期首日，含起不含止
 
 ## 返回值和边界
 
-- 不分页时 limit 范围 1–5000，明细默认 500 行，聚合默认 1000 组。非分页明细至少提供 filters 或 limit。单独指定 limit 不保证排名。高精度十进制文本按 Decimal 计算。
+- 普通查询不分页时 limit 范围 1–5000，明细默认 500 行，聚合默认 1000 组。非分页明细至少提供 filters 或 limit。单独指定 limit 不保证排名。高精度十进制文本按 Decimal 计算。
 - 分页同时传 order_by、page 和 page_size，页码从 1 起，不能同时传 limit。明细窗口最多 5000 行。聚合分页和非分页排序由 MCP 对最多 5000 个候选计算，超限先缩小范围。
 - total_rows 是本次返回行数。分页时 total_pages 是窗口页数，has_more 表示窗口内还有下一页。明细 total_capped=true 时 matched_rows 未知，window_rows 仅为可浏览行数。has_more=false 不能单独证明全量。
 - 仅在 ok=true、排序和范围正确、truncated_by_size=false 时按请求交付指定页或 Top N。truncated=true 表示不能当全量。普通明细内联结果可能按字符预算裁剪，单页过大时减小页大小从第一页重新查。
 
 ## WeKnora 会话沙箱
 
-仅在已授权且代理工具声明 weknora_sandbox_file 时使用以下参数。直接连接 MCP 时不要发送该参数，也不要手填代理内部参数 scg_batch。只问甲单位 11 月签约金额时，默认使用 query_dataset 的受控文件，按实际口径补齐固定条件。
+仅在已授权且代理工具声明 weknora_sandbox_file 时使用以下参数。直接连接 MCP 时不要发送该参数，也不要手填代理内部参数 scg_batch。文件投递使用单个完整、非空的 UTF-8 JSON 响应。新版 WeKnora 与 DE MCP 均支持批量投递时，明细文件最大 32 MiB，无排序明细可显式设置 limit 至 100000，省略时仍为 500。排序候选、聚合分组上限为 5000，聚合文件最大 1 MiB。文件投递与调用方分页互斥。
+
+以下示例假设当前部署已核实大文件能力。查询上限按任务范围选择，取数时保留全部必要过滤和列。分析用的排序在完整数据投递后由脚本完成。
 
 ```json
 {
   "dataset_id":"DEMO_CONTRACT",
   "columns":["合同编号","含税金额"],
   "filters":[{"field":"单位","op":"eq","value":"甲单位"},{"field":"签订日期","op":"between","value":["2026-11-01","2026-11-30"]}],
-  "limit":5000,
+  "limit":100000,
   "weknora_sandbox_file":true
 }
 ```
@@ -105,4 +107,4 @@ day、month、quarter、year 均要求起止对齐周期首日，含起不含止
 }
 ```
 
-不要组合分页。新代理与新服务协商后可跳过内联字符预算，仍只接收完整、非空、最多 1 MiB 的 JSON。核对 delivery=sandbox_file、complete=true、row_count、columns 和会话 file_path，按 result_sha256 校验原始文件。失败时不可自动回退到明文。
+核对 delivery=sandbox_file、complete=true、row_count、columns 和会话 file_path，按 result_sha256 校验原始文件。失败时不可自动回退到明文。
