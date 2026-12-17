@@ -1,0 +1,117 @@
+# 从 MCP 返回到沙箱
+
+先核对实际请求和交付方式，异常时依据[结果核验](validation.md)处理。单值与简单明细直接展示。多维统计优先在 Python 中复用同一份完整授权明细或组合分组。不得将截断结果改标为完整。
+
+**同一份结果可多次分析。** analyze.py 每个任务输出一个维度和一个度量。不同任务复用同一个已核验的原始文件和平台摘要，分别写入不同输出文件，按标签和时点对齐。绘图直接使用对应分析结果。
+
+例如按月看风险趋势、按等级和类型看占比。若一行就是一条风险记录，同一份文件只需记录编号、年月、风险等级、风险类型。使用 source_key=["记录编号"]、source_agg="detail"、additive=true、measure="*"。按年月运行 trend 并指定 range，再分别按风险等级和风险类型运行 rank。统计期一致时核对两个 total 与趋势合计，不追加 MCP 查询。对象去重数不能用记录数替代。
+
+## 一次读取，批量分析
+
+多个任务共用同一份受控文件时执行 `python scripts/analyze.py task.json results response.json`。第二个参数是尚不存在的目录。脚本只读、验摘要和解析一次原始文件，各任务分别扫描同一份行数据。所有计算成功后按顺序写出 1.json、2.json 等，可直接交给现有绘图和看板脚本。任一任务校验失败时先核对任务，必要时单独执行可验证部分，不因此重复取数。单项任务仍用原命令输出单文件。
+
+以下示例假定按年月和单位轻聚合，金额互斥可加。替换为实际列名、期间、来源和平台摘要。共享字段放在外层，任务分别声明统计方法和展示范围。明细文件改用真实行唯一键及 detail。混合度量时各任务分别核对 measure、source_agg、单位和可加性。
+
+```json
+{
+  "result_sha256":"替换为平台摘要", "source":"示例合同月报，2026-11月末",
+  "range":["2025-11","2026-11"], "source_key":["年月","单位"],
+  "measure":"金额(sum)", "unit":"元", "source_agg":"sum", "additive":true,
+  "analyses":[
+    {"mode":"trend","title":"月度走势","dimension":"年月","grain":"月 × 单位汇总至月"},
+    {"mode":"rank","title":"本月单位排名","dimension":"单位","grain":"本月每单位","period_field":"年月","report_range":["2026-11","2026-11"]},
+    {"mode":"stats","title":"本月单位分布","dimension":"单位","grain":"本月每单位","period_field":"年月","report_range":["2026-11","2026-11"]},
+    {"mode":"variance","title":"本月同比贡献","dimension":"单位","grain":"月 × 单位","period_field":"年月","compare_months":["2025-11","2026-11"]}
+  ]
+}
+```
+
+复核本月趋势值与完整排名合计、两期分组净变化与趋势同比差额。只在同口径、同单位且数据齐全时对账。解释时标出主要拉动、抵消和潜在异常，明确统计对象是单位还是单笔。缺月、缺组或不相符时先按[结果核验](validation.md)处理。
+
+## 从同一文件切换分析维度
+
+默认每个 dimension 值只能出现一次。确认输入完整、各行互斥、度量可加后，在分析任务中设置 additive=true，并同时提供以下两项。它们只用于沙箱，不传给 MCP。
+
+- source_key 是原始唯一键。聚合使用完整分组键，明细使用映射卡确认的行唯一键。dimension 是本次汇总的目标列。
+- source_agg 依据本次原始请求填写。query_dataset 的逐行数据填 detail，aggregate_dataset 的目标度量按实际 agg 填 sum 或 count。其他聚合不能再求和。来源不明时停止再汇总，不依据显示名称猜测。
+
+|原始文件|任务设置|计算结果|
+|---|---|---|
+|按年月、类别分组的记录数|source_key 为 `["年月","类别"]`，source_agg 为 count，measure 为 `记录数`，dimension 为 `年月`，mode 为 trend，填写 range|按月合计后计算趋势|
+|同一分组文件|保留原始键、来源和度量，dimension 改为 `类别`，mode 改为 rank，含基期时按下节限定期间|按类别合计后计算排名和占比|
+|每笔一行的授权明细|source_key 为 `["流水号"]`，source_agg 为 detail，dimension 为 `单位`，measure 为 `金额`，mode 为 rank|按单位合计金额|
+|同一明细文件|保留 source_key 和 dimension，measure 改为 `*`，更新单位、标题和 display_name|按单位统计记录行数|
+
+更新 grain 说明输入和输出粒度。脚本检查原始键非空且唯一，键重复时不能补造行号。星号仅统计明细行数。跨组去重、均值、比率、时点余额不能直接求和。脚本校验任务声明与输入结构，无法验证声明的真实性。智能体须把原请求和对应文件一并核对，依据指标卡确认可加范围，授权由服务端执行。
+
+## 同一文件含本期和比较期
+
+普通年月列必须是 YYYY-MM。趋势、分期排名、统计和差异任务仅在核实原请求按月分桶和业务时区后，允许 period_start 月初日期输入，见[分桶示例](mcp-examples.md)。range 覆盖全部取数月份，report_range 指定本项统计月份，均为闭区间。例如取数为 `["2025-11","2026-11"]`，只报告 `["2026-11","2026-11"]`。
+
+- trend 的 dimension 为年月列。保留比较期计算同比，累计从 report_range 起点开始。
+- rank 和 stats 默认统计文件全部行。只统计本期时，必须同时传 range、report_range 和 period_field（如 `年月`）。脚本先按年月筛选，再按目标维度汇总。缺少可信年月列时无法分离基期，只补本期所需数据。
+
+## 选择数据交接方式
+
+**受控文件优先**。若平台已将本次获准响应原样保存到会话隔离目录，并通过可信通道提供同次请求的 SHA-256，核对请求标识、主体、过滤条件、快照及结果列。将下例中的 result 整段去掉，改填 result_sha256 为平台给出的 64 位小写十六进制摘要。把原始 JSON 响应文件作为第三个路径参数。先校验原始字节再解析，避免模型逐行重写。摘要只验证文件内容一致性，不能证明权限和口径正确。不能让模型或脚本从待验文件自行生成预期摘要。第一阶段由 WeKnora 后端保存 MCP 的 JSON 文本。调用前在已声明该参数的查询工具中设置 weknora_sandbox_file=true。工具输出应包含 delivery=sandbox_file、complete=true、正整数 row_count、预期 columns、当前输入目录内的 file_path 及 result_sha256。核对当前调用与会话对应后，仅生成分析任务文件，不复制结果行。命令中的 response.json 应替换为返回的 file_path。不要把原始响应或逐行中间结果打印到工具输出。交付用户的图表单独写入沙箱输出目录。
+
+摘要不符、文件丢失、会话变化或投递失败时停止分析，禁止使用旧文件、自动改查明文或自行修改摘要。新版代理与服务协商后可跳过内联字符预算，仍限完整非空结果且不超过 1 MiB。不能与分页组合，见[调用示例](mcp-examples.md)。
+
+```sh
+python3 scripts/analyze.py task.json result.json response.json
+```
+
+**内联兼容方式**。仅适用于查询前已确认无文件能力、允许内联并可逐项核实的小规模聚合结果。明细分组须使用受控文件。获准转入沙箱时用 write_sandbox_file 写入下例内嵌格式。脚本无法确认转录数值正确，交付前重新比对原始值和关键合计，未能核实的衍生结果不发布。财务对账要求可靠传递或独立对账。过大、敏感、无法核验时保留已验证源端统计，不向模型索要凭据。
+
+以下命令使用内嵌输入。两种方式只选一种，执行成功后按需绘图。
+
+```sh
+python3 scripts/analyze.py task.json result.json
+python3 scripts/visualize.py result.json chart.png
+```
+
+两种方式都使用运行时给出的脚本路径与本轮独立目录，通过 shell_exec 调用，禁止把数据值拼入命令。skill:// 仅供 read_file。统计需 Python 3.10+，绘图另需 matplotlib 3.6+ 和中文字体。非零退出时停止该步骤，不读旧产物。核对首末值、极值、单位及文件可见性。
+
+## task.json 示例
+
+```json
+{
+  "mode": "trend",
+  "title": "甲单位与华辰商贸｜2026 年 10–11 月有效合同金额",
+  "dimension": "签订月份",
+  "measure": "含税金额(sum)",
+  "display_name": "含税金额",
+  "unit": "元",
+  "source": "合同快照（演示） · 截至 2026-11-30",
+  "grain": "每个签订月一行，按 11 月末状态",
+  "range": [
+    "2026-10",
+    "2026-11"
+  ],
+  "additive": true,
+  "result": {
+    "ok": true,
+    "columns": [
+      "签订月份",
+      "含税金额(sum)"
+    ],
+    "rows": [
+      {
+        "签订月份": "2026-10",
+        "含税金额(sum)": 1600000
+      },
+      {
+        "签订月份": "2026-11",
+        "含税金额(sum)": 2000000
+      }
+    ],
+    "total_rows": 2,
+    "truncated": false,
+    "truncated_by_size": false
+  }
+}
+```
+
+除上述明细计数外，dimension 和 measure 须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 stats、rank、trend 或 [variance](comparison.md)。
+
+结果 rows 中 label 与 value 对应各组，十进制数值可能以字符串保留精度，百分数已乘 100，缺失为 null。保留原值计算，展示再换算。图表如需业务列名可在核对后设置 display_name，不更改输入列。
