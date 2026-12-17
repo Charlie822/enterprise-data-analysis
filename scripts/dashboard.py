@@ -97,6 +97,15 @@ def render(report, title, logo=None, detail=None, config=None):
     if detail is not None:
         if data["additive"] is not True:
             raise ValueError("明细再汇总需要可加指标")
+        if not report.get("scope_hash") or detail.get("scope_hash") != report["scope_hash"]:
+            raise ValueError("报告与明细须有相同的已核验查询范围")
+        if detail.get("unit") != report["unit"]:
+            raise ValueError("明细单位与报告不匹配")
+        if "fields" in config:
+            subset = config["fields"]
+            if not isinstance(subset, list) or any(f not in detail["fields"] for f in subset):
+                raise ValueError("配置不得扩大明细可交付字段")
+            detail = dict(detail, fields=subset)
         info = data["detail"] = prepare_detail(detail, data)
         allowed.update(set(info["fields"]) - {info["value"], info["period"]})
     filters = config.get("filters", [data["dimension"]])
@@ -190,7 +199,11 @@ if __name__ == "__main__":
                 parser.error("记录数与原始列重名")
             records = [dict(row, 记录数=1) for row in records]
             fields = [*fields, measure]
+        # Direct rendering takes both views from the same verified response.
+        report.setdefault("scope_hash", task["result_sha256"])
+        config["fields"] = fields
         detail = dict(complete=True, total_rows=len(records), fields=fields,
+                      scope_hash=report["scope_hash"], unit=report["unit"],
                       key=keys[0], value=measure, rows=records,
                       period=period if report["mode"] == "variance" else None)
     else:

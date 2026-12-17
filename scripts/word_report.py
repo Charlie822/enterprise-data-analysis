@@ -2,6 +2,8 @@
 import argparse
 import json
 from copy import deepcopy
+from decimal import Decimal
+from datetime import datetime
 from pathlib import Path
 
 from docx import Document
@@ -144,8 +146,40 @@ def enterprise_report(template, data, chart):
     return doc
 
 
-def generate(source, target, chart=None, style="enterprise"):
+def verify_trend(data, analysis):
+    check = data["趋势核验"]
+    if (analysis["mode"] != "trend" or not analysis.get("scope_hash")
+            or any(check[k] != analysis[k] for k in ("scope_hash", "request_id", "measure", "unit"))):
+        raise ValueError("报告来源、范围、指标或单位不符")
+    scale = Decimal(1)
+    if check["展示单位"] != analysis["unit"]:
+        if (analysis["unit"], check["展示单位"]) != ("元", "万元"):
+            raise ValueError("不支持的展示换算")
+        scale = Decimal(10000)
+    rows = {r["label"]: r for r in analysis["rows"]}
+    base, current = check["月份"]
+    a, b = (datetime.strptime(label, "%Y-%m") for label in (base, current))
+    if (b.year - a.year) * 12 + b.month - a.month != 1 or check["行号"] < 1:
+        raise ValueError("核验须指定相邻月份与有效行号")
+    line = data["数据"][check["行号"] - 1]
+    if current not in rows or base not in rows or rows[current].get("mom_pct") is None:
+        raise ValueError("缺少可核验的月度基期或环比")
+    if not line[0].endswith("（" + check["展示单位"] + "）") or any(
+            Decimal(line[i]) * scale != Decimal(str(rows[label]["value"]))
+            for i, label in enumerate((base, current), 1)):
+        raise ValueError("报告数值与分析结果不符")
+    if Decimal(line[1]) * scale + Decimal(str(rows[current]["mom_delta"])) != Decimal(line[2]) * scale:
+        raise ValueError("报告基期与环比基期不符")
+    if not line[3].endswith("%") or Decimal(line[3][:-1]) != Decimal(str(rows[current]["mom_pct"])):
+        raise ValueError("报告环比与分析结果不符")
+
+
+def generate(source, target, chart=None, style="enterprise", analysis=None):
     data = json.loads(source.read_text(encoding="utf-8-sig"))
+    if "趋势核验" in data or analysis is not None:
+        if "趋势核验" not in data or analysis is None:
+            raise ValueError("趋势核验需同时指定核验项与 --analysis")
+        verify_trend(data, json.loads(analysis.read_text(encoding="utf-8-sig")))
     template = Path(__file__).resolve().parents[1] / "assets" / "业务分析报告模板.docx"
     if target.suffix.lower() != ".docx" or target.resolve() == template.resolve():
         raise ValueError("请另存为新的 .docx 文件")
@@ -162,6 +196,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--chart", type=Path)
+    parser.add_argument("--analysis", type=Path)
     parser.add_argument("--style", choices=["enterprise", "official"], default="enterprise")
     args = parser.parse_args()
-    generate(args.source, args.target, args.chart, args.style)
+    generate(args.source, args.target, args.chart, args.style, args.analysis)

@@ -94,6 +94,39 @@ def variance(values, task):
                 control_checked="control_totals" in task)
 
 
+def verify_receipt(task):
+    data = task["result"]
+    if "expected_rows" in task and task["expected_rows"] != data["total_rows"]:
+        raise ValueError("同范围核实的记录数与响应不符")
+    receipt = data.get("query_receipt")
+    if receipt is None:
+        if "request_id" in task or "scope_hash" in task:
+            raise ValueError("缺少查询凭证")
+        return {}
+    if not task.get("result_sha256"):
+        raise ValueError("受控任务必须使用平台文件")
+    for key in ("scope_hash", "request_id", "title", "source", "grain"):
+        if not receipt.get(key) or task.get(key) != receipt[key]:
+            raise ValueError("任务与查询凭证不匹配 " + key)
+    measure = task["measure"]
+    if receipt["source_units"].get(measure) != task["unit"]:
+        raise ValueError("原始度量或单位不匹配，换算仅用于展示")
+    detail = receipt["operation"] == "detail"
+    keys = task.get("source_key", [task.get("dimension")])
+    if keys != receipt["source_key"] or detail != (task.get("source_agg") == "detail"):
+        raise ValueError("原始键或数据来源不匹配")
+    if not detail:
+        aggs = {("记录数" if m["field"] == "*" else m["field"]+"("+m["agg"]+")"):m["agg"]
+                for m in receipt["request"]["metrics"]}
+        agg = aggs.get(measure)
+        if not agg or task.get("source_agg", agg) != agg or (task["additive"] and agg not in ("sum", "count")):
+            raise ValueError("来源聚合不符或指标不可加")
+        if task["dimension"] not in keys:
+            raise ValueError("分组维度未获核实")
+    return {k: receipt[k] for k in ("scope_hash", "request_id", "dataset_id", "rule_version",
+                                      "mapping_version", "snapshot_id", "metric_codes")}
+
+
 def analyze(task):
     data = task["result"]
     if data.get("ok") is not True or any(data.get(k) is not False for k in
@@ -104,6 +137,7 @@ def analyze(task):
     if (not isinstance(data["rows"], list) or not data["rows"]
             or type(data["total_rows"]) is not int or len(data["rows"]) != data["total_rows"]):
         raise ValueError("空结果或传入行数不符")
+    provenance = verify_receipt(task)
     # A total uses one verified business key per row, without an artificial group.
     if task["mode"] == "total":
         keys = task.get("source_key")
@@ -191,8 +225,11 @@ def analyze(task):
         raise ValueError("展示区间没有数据")
     numbers = list(values.values())
     result = {k: task[k] for k in ("mode", "title", "unit", "source", "grain", "measure", "dimension")}
+    result.update(provenance)
     if task["mode"] == "total":
         del result["dimension"]
+        if "expected_total" in task and values[None] != Decimal(str(task["expected_total"])):
+            raise ValueError("明细与同范围汇总不一致")
         return dict(result, total=values[None], record_count=len(seen))
     if task["mode"] == "variance":
         result.update(variance(values, dict(task, range=pair)))
@@ -262,7 +299,7 @@ def run(task, output):
     reports = []
     for job in jobs:
         if not isinstance(job, dict) or ("analyses" in task and
-                {"result", "result_sha256", "analyses", "source_key", "source", "range"} & job.keys()):
+                {"result", "result_sha256", "analyses", "source_key", "source", "range", "request_id", "scope_hash", "expected_rows"} & job.keys()):
             raise ValueError("子任务不能替换共享数据、来源、原始键或取数区间")
         report = analyze({**task, **job})
         reports.append(json.dumps(report, default=str, ensure_ascii=False, indent=2))
