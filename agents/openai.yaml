@@ -1,4 +1,4 @@
 interface:
   display_name: "企业问数分析"
-  short_description: "核验授权问数结果，支持趋势、差异分解、报告和企业驾驶舱看板"
+  short_description: "分析授权数据，支持差异分解、异常检测、聚类分群、月度预测、报告和驾驶舱"
   default_prompt: "使用 $enterprise-data-analysis 按已审核的指标口径分析授权数据。"

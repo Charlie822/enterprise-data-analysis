@@ -1,6 +1,7 @@
 """Analyze one or more measures from a complete, authorized result. Python 3.10+."""
 import hashlib
 import json
+import math
 import statistics
 import sys
 from datetime import date
@@ -172,6 +173,101 @@ def breakdown(task, provenance):
                       for group, count in sorted(counts.items(), key=lambda item: -item[1])])
 
 
+def forecast(history, horizon):
+    rows = history.pop("rows")
+    if history.pop("missing") or type(horizon) is not int or horizon < 1 or len(rows) < max(6, 2*horizon+1):
+        raise ValueError("预测须连续至少六个月，预测月数为正整数且小于历史长度的一半")
+    values = [r["value"] for r in rows]
+
+    def linear(series):
+        n = len(series)
+        center = Decimal(n - 1) / 2
+        mean = statistics.mean(series)
+        slope = sum((i - center) * (v - mean) for i, v in enumerate(series)) / sum(
+            (i - center)**2 for i in range(n))
+        return [mean + slope * (n + i - center) for i in range(horizon)]
+
+    train, actual = values[:-horizon], values[-horizon:]
+    linear_mae = statistics.mean(abs(a - b) for a, b in zip(actual, linear(train)))
+    naive_mae = statistics.mean(abs(a - train[-1]) for a in actual)
+    use_linear = linear_mae < naive_mae
+    estimates = linear(values) if use_linear else [values[-1]] * horizon
+    last = month_id(rows[-1]["label"])
+    if last + horizon >= 10000 * 12:
+        raise ValueError("预测年月超出有效范围")
+    return dict(history, mode="forecast", method="linear" if use_linear else "last_value",
+                history_range=[rows[0]["label"], rows[-1]["label"]],
+                backtest=dict(start=rows[-horizon]["label"], end=rows[-1]["label"],
+                              linear_mae=linear_mae, naive_mae=naive_mae),
+                rows=[{"label": f"{i // 12:04}-{i % 12 + 1:02}", "forecast": value}
+                      for i, value in enumerate(estimates, last + 1)])
+
+
+def model_objects(task):
+    data, x, features = task["result"], task["dimension"], task.get("features")
+    if (task.get("source_key") != [x] or not isinstance(x, str) or not x.strip()
+            or task.get("source_agg") not in (None, "detail")
+            or not isinstance(features, dict) or not features or x in features
+            or any(not f.strip() or not isinstance(u, str) or not u.strip() for f, u in features.items())
+            or not isinstance(data["columns"], list) or any(data["columns"].count(f) != 1 for f in [x, *features])
+            or any(k in task for k in ("where", "dimensions", "period_field", "report_range", "compare_months"))):
+        raise ValueError("建模需要每对象一行的完整数据、唯一标识列和数值特征及单位")
+    for field, unit in features.items():
+        provenance = verify_receipt(dict(task, measure=field, unit=unit, additive=False))
+    objects = {}
+    for row in data["rows"]:
+        label = str(row[x]).strip()
+        if row[x] is None or not label or label in objects:
+            raise ValueError("对象标识为空或重复，请核对粒度")
+        vector = [float(str(row[f])) for f in features]
+        if not all(map(math.isfinite, vector)):
+            raise ValueError("特征须为有限数值")
+        objects[label] = vector
+    labels = sorted(objects)
+    vectors = [objects[label] for label in labels]
+    distinct = len(set(map(tuple, vectors)))
+    n, k = len(labels), task.get("k")
+    if n < 3 or distinct < 2:
+        raise ValueError("至少需要三个对象和两种不同的特征组合")
+    if "k" in task and (task["mode"] != "cluster" or type(k) is not int or not 2 <= k < n or k > distinct):
+        raise ValueError("聚类数须至少为 2、小于对象数且不超过不同特征组合数")
+    try:
+        from sklearn.cluster import KMeans
+        from sklearn.ensemble import IsolationForest
+        from sklearn.metrics import silhouette_score
+        from sklearn.preprocessing import StandardScaler
+    except ImportError:
+        raise ValueError("异常检测和聚类需要在运行环境中安装 scikit-learn") from None
+    result = {key: task[key] for key in ("mode", "title", "source", "grain", "dimension", "features")}
+    result.update(provenance, count=n)
+    matrix = StandardScaler().fit_transform(vectors)
+    if task["mode"] == "anomaly":
+        model = IsolationForest(random_state=0, contamination="auto").fit(matrix)
+        scores = -model.score_samples(matrix)
+        rows = [dict(label=label, score=float(s), outlier=bool(s > -model.offset_))
+                for label, s in zip(labels, scores)]
+        return dict(result, method="IsolationForest", threshold=float(-model.offset_),
+                    rows=sorted(rows, key=lambda r: -r["score"]))
+
+    best = None
+    for size in ([k] if k else range(2, min(6, n-1, distinct)+1)):
+        groups = KMeans(n_clusters=size, n_init=10, random_state=0).fit_predict(matrix)
+        if len(set(groups)) != size:
+            raise ValueError("无法形成指定数量的分群，请核对特征和组数")
+        # Compute distances in chunks. Sampling can omit an entire small group.
+        score = float(silhouette_score(matrix, groups, working_memory=64))
+        if best is None or score > best[0]:
+            best = score, groups
+    score, groups = best
+    profiles = []
+    for i in range(max(groups)+1):
+        members = [v for v, group in zip(vectors, groups) if group == i]
+        profiles.append(dict(cluster=i+1, count=len(members),
+                             means=dict(zip(features, map(statistics.mean, zip(*members))))))
+    return dict(result, method="KMeans", k=len(profiles), silhouette=score, groups=profiles,
+                rows=[dict(label=label, cluster=int(g)+1) for label, g in zip(labels, groups)])
+
+
 def analyze(task):
     data = task["result"]
     if data.get("ok") is not True or any(data.get(k) is not False for k in
@@ -182,6 +278,12 @@ def analyze(task):
     if (not isinstance(data["rows"], list) or not data["rows"]
             or type(data["total_rows"]) is not int or len(data["rows"]) != data["total_rows"]):
         raise ValueError("空结果或传入行数不符")
+    if task["mode"] in ("anomaly", "cluster"):
+        return model_objects(task)
+    if task["mode"] == "forecast":
+        if "report_range" in task:
+            raise ValueError("预测须使用完整历史区间，不支持 report_range")
+        return forecast(analyze(dict(task, mode="trend")), task["horizon"])
     provenance = verify_receipt(task)
     if task["mode"] == "breakdown":
         return breakdown(task, provenance)

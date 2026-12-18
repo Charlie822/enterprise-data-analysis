@@ -2,7 +2,7 @@
 
 按[取数规则](../SKILL.md)选择来源。新取数据前先确定交接方式。明细计算使用受控文件，已核验的有限预览可直接展示。异常按[结果核验](validation.md)处理。
 
-**同一份结果可多次分析。** analyze.py 每个任务输出一个维度和一个度量。不同任务复用同一个已核验的原始文件和平台摘要，分别写入不同输出文件，按标签和时点对齐。绘图直接使用对应分析结果。
+**同一份结果可多次分析。** analyze.py 常规统计每项使用一个维度和一个度量。不同任务复用同一个已核验的原始文件和平台摘要，分别写入不同输出文件，按标签和时点对齐。异常检测、分群和预测的输入与输出见[建模规则](modeling.md)。
 
 例如按月看风险趋势、按等级和类型看占比。若一行就是一条风险记录，同一份文件只需记录编号、年月、风险等级、风险类型。使用 source_key=["记录编号"]、source_agg="detail"、additive=true、measure="*"。按年月运行 trend 并指定 range，再分别按风险等级和风险类型运行 rank。统计期一致时核对两个 total 与趋势合计，不追加 MCP 查询。对象去重数不能用记录数替代。
 
@@ -134,7 +134,7 @@ python3 scripts/visualize.py result.json chart.png
 }
 ```
 
-total 省略 dimension，明细行数使用 measure="*"，其余维度和度量须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。mode 取 breakdown、total、stats、rank、trend 或 [variance](comparison.md)。
+total 省略 dimension，明细行数使用 measure="*"，其余维度和度量须精确匹配返回列。unit 使用原单位。grain 记录粒度，source 包含来源与时点。仅跨行可加时设 additive 为 true。统计模式取 breakdown、total、stats、rank、trend 或 [variance](comparison.md)。建模模式取 anomaly、cluster 或 forecast。
 
 结果 rows 中 label 与 value 对应各组，十进制数值可能以字符串保留精度，百分数已乘 100，缺失为 null。保留原值计算，展示再换算。图表如需业务列名可在核对后设置 display_name，不更改输入列。
 
