@@ -3,7 +3,7 @@ import hashlib
 import json
 import statistics
 import sys
-from datetime import datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -13,12 +13,13 @@ def percent(numerator, denominator):
 
 
 def month_id(label):
-    if not isinstance(label, str):
+    if not isinstance(label, str) or len(label) != 7:
         raise ValueError("年月格式应为 YYYY-MM")
-    date = datetime.strptime(label, "%Y-%m")
-    if date.strftime("%Y-%m") != label:
-        raise ValueError("年月格式应为 YYYY-MM")
-    return date.year * 12 + date.month - 1
+    try:
+        month = date.fromisoformat(label + "-01")
+    except ValueError:
+        raise ValueError("年月格式应为 YYYY-MM") from None
+    return month.year * 12 + month.month - 1
 
 
 def month_bounds(task):
@@ -38,6 +39,14 @@ def period_label(value, task):
             raise ValueError("分桶趋势需要原请求月粒度和已核实的业务时区")
         if not isinstance(value, str) or len(value) != 10 or not value.endswith("-01"):
             raise ValueError("分桶趋势仅接受月初日期")
+        return value[:7]
+    if task.get("source_agg") == "detail" and isinstance(value, str) and len(value) != 7:
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            day = None
+        if day is None or day.isoformat() != value:
+            raise ValueError("明细时间列须为有效的 YYYY-MM 或 YYYY-MM-DD，时间戳须先按业务时区核实")
         return value[:7]
     return value
 

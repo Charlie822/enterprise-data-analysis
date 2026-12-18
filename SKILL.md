@@ -36,7 +36,7 @@ description: 企业问数分析。用于调用企业数据服务核实元数据�
 按需用 read_file 读取下列相对路径，根目录为 skill://enterprise-data-analysis/。已加载的有效规则可复用。
 
 - 构造请求时按[筛选规则](references/filters.md)核对字段、类型、日期边界和枚举。涉及分页、排序、时间分桶或代理参数时查[接口示例](references/mcp-examples.md)。
-- 需要沙箱计算或制图时，按[文件交接](references/processing.md)确认输入方式和脚本能力。需要新数据时在首次查询前确定交接方式。明细的沙箱处理权限与原始记录的展示、导出权限分别核验。
+- 月度分析可直接使用明细中的 YYYY-MM-DD 日期列，期间参数仍用 YYYY-MM。禁止改写投递文件或重算预期摘要。需要沙箱计算或制图时，按[文件交接](references/processing.md)确认输入方式和脚本能力。需要新数据时在首次查询前确定交接方式。明细的沙箱处理权限与原始记录的展示、导出权限分别核验。
 - 比较变化、解释差异时查[跨期比较](references/comparison.md)，排名、占比和分布查[统计规则](references/statistics.md)。
 - 图表和驾驶舱按[可视化规则](references/visualization.md)规划。驾驶舱先核实可用字段和穿透范围，用户未指定主题也未委托自动选择时，确认方案后再生成。报告及多项交付按[报告规范](references/report.md)组织。
 

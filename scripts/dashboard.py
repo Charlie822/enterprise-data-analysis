@@ -192,6 +192,18 @@ if __name__ == "__main__":
         elif report["mode"] == "variance" and period:
             pair = task.get("compare_months", task["range"])
             records = [row for row in records if period_label(row[period], task) in pair]
+        # Preserve the authorized day column for drill-down while using months for chart joins.
+        if (report["mode"] in {"trend", "variance"} and period in fields
+                and any(period_label(row[period], task) != row[period] for row in records)):
+            month_field = period + "（年月）"
+            if month_field in result["columns"]:
+                parser.error("派生年月列与原始列重名")
+            records = [{**row, month_field: period_label(row[period], task)} for row in records]
+            fields = [*fields, month_field]
+            if report["mode"] == "trend":
+                report["dimension"] = month_field
+            else:
+                period = month_field
         measure = task["measure"]
         if measure == "*":
             measure = "记录数"
