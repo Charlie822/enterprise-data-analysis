@@ -85,6 +85,17 @@ def render(report, title, logo=None, detail=None, config=None):
     defaults = {"trend": ["line", "change", "rank", "table"],
                 "rank": ["bar", "donut", "rank", "table"],
                 "variance": ["change", "rank", "table"], "stats": ["bar", "rank", "table"]}
+    if "panels" not in config and not config.get("wide"):
+        if len(rows) <= 1:
+            defaults[mode] = ["table"]
+        elif mode == "rank" and (len(rows) > 8 or not data["additive"]):
+            defaults[mode] = ["rank", "table"]
+        elif mode == "trend":
+            from analyze import month_id
+
+            months = {month_id(r["label"]) for r in rows if r["value"] is not None}
+            if not any(m - 1 in months for m in months):
+                defaults[mode] = ["line", "table"]
     panels = config.get("panels", defaults[mode])
     theme = config.get("theme", "dark")
     if (theme not in ("dark", "light") or not isinstance(panels, list) or not panels
@@ -94,7 +105,17 @@ def render(report, title, logo=None, detail=None, config=None):
     wide = config.get("wide", [])
     if not isinstance(wide, list) or not set(wide) <= set(panels):
         raise ValueError("通栏组件必须已列在 panels 中")
-    data.update(theme=theme, panels=panels, wide=wide)
+    layout = config.get("layout", "auto")
+    if layout == "auto":
+        layout = "overview"
+        if not wide and "panels" not in config and len(rows) > 1:
+            layout = {"trend": "trend", "rank": "rank"}.get(mode, "overview")
+    if (layout not in ("overview", "trend", "rank")
+            or (layout == "trend" and (mode != "trend" or "line" not in panels))
+            or (layout == "rank" and "rank" not in panels)
+            or (wide and layout != "overview")):
+        raise ValueError("核对布局及其主图，通栏配置仅用于综合布局")
+    data.update(theme=theme, panels=panels, wide=wide, layout=layout)
     allowed = {data["dimension"]}
     if detail is not None:
         if data["additive"] is not True:
