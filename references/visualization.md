@@ -19,7 +19,7 @@
 
 ### 穿透取数
 
-- 先确认业务粒度和唯一键。例如签约金额穿透到合同，付款金额穿透到付款流水。优先复用同口径、已获准交付的完整记录。缺少时按[明细规则](detail.md)在相同授权、固定条件和快照下查询必要列。聚合专用专题不能补查明细。
+- 先确认业务粒度和唯一键。穿透记录的粒度应与度量归属一致。优先复用同口径、已获准交付的完整记录。缺少时按[明细规则](detail.md)在相同授权、固定条件和快照下查询必要列。聚合专用专题不能补查明细。
 - 穿透明细按已核准的业务粒度展示，每行对应一个可由真实业务键定位的对象或事件。只展示核对当前分组所需的获准字段。对比图分别保留两期记录和各期合计。
 
 ### 设计建议
@@ -42,34 +42,34 @@
 按[文件管理与交付](../SKILL.md)在本轮工作目录执行，按输入方式选用下列一条命令。输入为已核验分析结果、已审核明细 JSON 或受控明细任务；`--response` 可直接读取受控明细并完成统计和穿透，`--detail` 与 `--response` 不能同时使用。独立明细与分析结果均须带相同的已核实 scope_hash 和 unit，配置 fields 仅可缩减交付列。线上优先走 --response，禁止手填摘要凑匹配。
 
 ```text
-python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱.html" --title "合同经营驾驶舱"
-python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 驾驶舱分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱演示.html" --title "合同经营驾驶舱" --detail 驾驶舱明细.json --config 驾驶舱配置.json
+python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱.html" --title "指标分析驾驶舱"
+python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 驾驶舱分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱演示.html" --title "指标分析驾驶舱" --detail 驾驶舱明细.json --config 驾驶舱配置.json
 python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" task.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱.html" --response "$WEKNORA_SESSION_INPUT_DIR/response.json" --config 配置.json
 ```
 
-**受控明细直接生成。** 主题确认后优先使用上面的 `--response` 命令，将示例路径替换为本次投递的完整 file_path 并加引号。复用[文件交接](processing.md)的单个分析任务和平台摘要。要求 source_agg 为 detail，source_key 为单一业务主键，配置另填 fields 白名单（如 `["合同编号","签订月份","单位","客商","含税金额"]`），含主键、分组、筛选、原始度量和必要期间列。星号计数自动生成记录数。月份为 YYYY-MM。趋势任务的 range 可包含基期，report_range 指定展示月份。基期供分析脚本计算比较值，HTML 仅嵌入展示期的获准明细，交互环比只比较当前可见的相邻月份。脚本核验原始文件、计算分组并逐组对账，模型不抄写原始记录。失败时停止，不切换为模型填数。
+**受控明细直接生成。** 主题确认后优先使用上面的 `--response` 命令，将示例路径替换为本次投递的完整 file_path 并加引号。复用[文件交接](processing.md)的单个分析任务和平台摘要。要求 source_agg 为 detail，source_key 为单一业务主键，配置另填 fields 白名单（如 `["记录编号","年月","单位","类别","数值"]`），含主键、分组、筛选、原始度量和必要期间列。星号计数自动生成记录数。月份为 YYYY-MM。趋势任务的 range 可包含基期，report_range 指定展示月份。基期供分析脚本计算比较值，HTML 仅嵌入展示期的获准明细，交互环比只比较当前可见的相邻月份。脚本核验原始文件、计算分组并逐组对账，模型不抄写原始记录。失败时停止，不切换为模型填数。
 
 配置示例
 
 ```json
-{"theme":"dark","filters":["单位","客商"],"structure":"单位","panels":["line","change","structure","rank","table"]}
+{"theme":"dark","filters":["单位","类别"],"structure":"单位","panels":["line","change","structure","rank","table"]}
 ```
 
 - theme 可选 dark（默认）、light。wide 列出需要独占整行的组件。filters 追加明细维度，主分组自动保留。无明细时仅用主分组。
 - structure 按指定明细字段重分组展示构成，点击扇区查看该组记录。仅在提供可加明细且非两期差异模式时使用。
 - panels 按顺序组合 line 折线、bar 柱图、donut 环形、change 增减、table 分组表、rank 排名。change 仅用于 trend、variance。variance 的主值为差额。省略时按模式自动选择，网格按可用宽度排列。
-- 明细仅支持同口径可加指标。fields 是明示交付白名单，包含唯一键 key、与报告 dimension 同名的分组字段及数值列 value。计数时每条记录贡献 1。variance 另设 period 指向期间列，取值与 periods 一致，唯一键须能跨期区分记录。只提交核实完整的范围，total_rows 取自可信总行数，不能用截断行数冒充。逐组逐期金额必须与报告一致。
+- 明细仅支持同口径可加指标。fields 是明示交付白名单，包含唯一键 key、与报告 dimension 同名的分组字段及数值列 value。计数时每条记录贡献 1。variance 另设 period 指向期间列，取值与 periods 一致，唯一键须能跨期区分记录。只提交核实完整的范围，total_rows 取自可信总行数，不能用截断行数冒充。逐组逐期合计必须与报告一致。
 
 明细格式示例（配套报告须同为 11 月 200 万元）
 
 ```json
 {
   "scope_hash":"离线示意，仅供格式说明", "unit":"万元",
-  "complete":true, "total_rows":2, "key":"合同编号", "value":"含税金额",
-  "fields":["合同编号","签订月份","单位","客商","含税金额"],
+  "complete":true, "total_rows":2, "key":"记录编号", "value":"数值",
+  "fields":["记录编号","年月","单位","类别","数值"],
   "rows":[
-    {"合同编号":"D1","签订月份":"2026-11","单位":"甲单位","客商":"华辰商贸","含税金额":80},
-    {"合同编号":"D2","签订月份":"2026-11","单位":"乙单位","客商":"华辰商贸","含税金额":120}
+    {"记录编号":"D1","年月":"2026-11","单位":"甲单位","类别":"A","数值":80},
+    {"记录编号":"D2","年月":"2026-11","单位":"乙单位","类别":"A","数值":120}
   ]
 }
 ```

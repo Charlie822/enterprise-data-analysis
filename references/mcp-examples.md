@@ -1,29 +1,29 @@
 # DataEase MCP 调用示例
 
-以下使用演示数据集，假设每份合同一行，合同编号唯一，金额单位为元。替换成当前授权环境的真实 ID 和字段。先核对工具声明，旧版未声明的参数不要发送。
+以下使用演示数据集，假设每条记录一行，记录编号唯一，数值可加。替换成当前授权环境的真实 ID 和字段。先核对工具声明，旧版未声明的参数不要发送。
 
 ## 目录和结构
 
 字典足以回答时直接引用。找不到目标数据集时才用 `list_datasets`，只选 type 为 dataset 的节点。
 
 ```json
-{"keyword":"合同"}
+{"keyword":"示例记录"}
 ```
 
 字段映射不足或用户要求实时核对时调用 `describe_dataset`。只查结构显式传 sample=0，省略时默认返回最多 3 行样例。仅在需要且有权查看时追加 include_values，每个字段最多返回 50 个候选。
 
 ```json
-{"dataset_id":"DEMO_CONTRACT","sample":0}
+{"dataset_id":"DEMO_RECORDS","sample":0}
 ```
 
 ## query_dataset · 明细第 3 页
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
-  "columns":["合同编号","含税金额"],
+  "dataset_id":"DEMO_RECORDS",
+  "columns":["记录编号","数值"],
   "filters":[{"field":"单位","op":"eq","value":"甲单位"}],
-  "order_by":[{"field":"合同编号","direction":"asc"}],
+  "order_by":[{"field":"记录编号","direction":"asc"}],
   "page":3,
   "page_size":20
 }
@@ -37,27 +37,27 @@
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
+  "dataset_id":"DEMO_RECORDS",
   "group_by":["单位"],
   "metrics":[{"field":"*","agg":"count"}]
 }
 ```
 
-## aggregate_dataset · 按单位汇总含税金额并取前十名
+## aggregate_dataset · 按单位汇总数值并取前十名
 
 简单问数直接聚合。仅查总额时省略 group_by、排序及排名限制，保留实际筛选。
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
+  "dataset_id":"DEMO_RECORDS",
   "group_by":["单位"],
-  "metrics":[{"field":"含税金额","agg":"sum"}],
-  "order_by":[{"field":"含税金额(sum)","direction":"desc"},{"field":"单位","direction":"asc"}],
+  "metrics":[{"field":"数值","agg":"sum"}],
+  "order_by":[{"field":"数值(sum)","direction":"desc"},{"field":"单位","direction":"asc"}],
   "limit":10
 }
 ```
 
-按金额降序，同额按单位升序，最多 10 行。若需要含全部并列或计算占比，应取得完整分组和相应分母。同一字段不能重复聚合或同时用于分组和度量。
+按数值降序，同值按单位升序，最多 10 行。若需要含全部并列或计算占比，应取得完整分组和相应分母。同一字段不能重复聚合或同时用于分组和度量。
 
 ## aggregate_dataset · 分组翻页
 
@@ -65,7 +65,7 @@
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
+  "dataset_id":"DEMO_RECORDS",
   "group_by":["单位"],
   "metrics":[{"field":"*","agg":"count"}],
   "order_by":[{"field":"记录数","direction":"desc"},{"field":"单位","direction":"asc"}],
@@ -74,13 +74,13 @@
 }
 ```
 
-## aggregate_dataset · 按月统计签约金额
+## aggregate_dataset · 按月统计数值合计
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
-  "metrics":[{"field":"含税金额","agg":"sum"}],
-  "time_bucket":{"field":"签订日期","grain":"month","start":"2026-01-01","end":"2027-01-01"}
+  "dataset_id":"DEMO_RECORDS",
+  "metrics":[{"field":"数值","agg":"sum"}],
+  "time_bucket":{"field":"日期","grain":"month","start":"2026-01-01","end":"2027-01-01"}
 }
 ```
 
@@ -101,21 +101,21 @@ day、month、quarter、year 均要求起止对齐周期首日，含起不含止
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
-  "columns":["合同编号","含税金额"],
-  "filters":[{"field":"单位","op":"eq","value":"甲单位"},{"field":"签订日期","op":"between","value":["2026-11-01","2026-11-30"]}],
+  "dataset_id":"DEMO_RECORDS",
+  "columns":["记录编号","数值"],
+  "filters":[{"field":"单位","op":"eq","value":"甲单位"},{"field":"日期","op":"between","value":["2026-11-01","2026-11-30"]}],
   "limit":100000,
   "weknora_sandbox_file":true
 }
 ```
 
-用户明确要求“按单位汇总含税金额”且只需统计时，可使用以下 aggregate_dataset 参数。
+用户明确要求“按单位汇总数值”且只需统计时，可使用以下 aggregate_dataset 参数。
 
 ```json
 {
-  "dataset_id":"DEMO_CONTRACT",
+  "dataset_id":"DEMO_RECORDS",
   "group_by":["单位"],
-  "metrics":[{"field":"含税金额","agg":"sum"}],
+  "metrics":[{"field":"数值","agg":"sum"}],
   "limit":5000,
   "weknora_sandbox_file":true
 }

@@ -14,7 +14,7 @@
 ## list_datasets
 
 ```json
-{"keyword":"合同月末快照"}
+{"keyword":"示例记录"}
 ```
 
 按名称或路径检索。仅明确要求全部且获准时用空关键词。确认 ok，按环境和 path 区分同名项，只选 type=dataset 的 id。
@@ -22,7 +22,7 @@
 ## describe_dataset
 
 ```json
-{"dataset_id":"DEMO_CONTRACT_202611","sample":0}
+{"dataset_id":"DEMO_RECORDS","sample":0}
 ```
 
 新版 sample=0 不返回样例。旧部署需先确认该行为，未验证时按可能返回预览处理。只在核实枚举时追加 include_values 字段数组。核对 ok、返回 ID、fields 和 fields_truncated。每列候选最多 50 个，values 截断时不判断其他值不存在。不得用样例行报数。

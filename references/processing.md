@@ -6,7 +6,7 @@
 
 受控明细使用 `measure="*"` 前，核对已发布的行唯一键是否有获准的 count 或 count_distinct 指标，投递后按凭证 `source_units["*"]` 填单位。缺失时不能自填单位或重复投递相同明细，改用获准的源端计数或说明限制。
 
-例如按月看风险趋势、按等级和类型看占比。若一行就是一条风险记录，同一份文件只需记录编号、年月、风险等级、风险类型。使用 source_key=["记录编号"]、source_agg="detail"、additive=true、measure="*"。按年月运行 trend 并指定 range，再分别按风险等级和风险类型运行 rank。统计期一致时核对两个 total 与趋势合计，不追加 MCP 查询。对象去重数不能用记录数替代。
+例如按月统计记录数，同时按两个维度看占比。使用同一份获准明细，保留唯一键、年月及两个维度。按年月运行 trend，再分别按两个维度运行 rank。同期间核对两个 total 与趋势合计，不追加 MCP 查询。对象去重数不能用记录数替代。
 
 ## 一次读取，批量分析
 
@@ -18,10 +18,10 @@
 
 ```json
 {
-  "result_sha256":"替换为平台摘要", "source":"示例合同月报，2026-11月末",
-  "title":"合同月报", "grain":"每月每单位一行",
+  "result_sha256":"替换为平台摘要", "source":"示例月度汇总，2026-11月末",
+  "title":"月度汇总", "grain":"每月每单位一行",
   "range":["2025-11","2026-11"], "source_key":["年月","单位"],
-  "measure":"金额(sum)", "unit":"元", "source_agg":"sum", "additive":true,
+  "measure":"数值(sum)", "unit":"元", "source_agg":"sum", "additive":true,
   "analyses":[
     {"mode":"trend","dimension":"年月"},
     {"mode":"rank","dimension":"单位","period_field":"年月","report_range":["2026-11","2026-11"]},
@@ -33,23 +33,23 @@
 
 复核本月趋势值与完整排名合计、两期分组净变化与趋势同比差额。只在同口径、同单位且数据齐全时对账。解释时标出主要拉动、抵消和潜在异常，明确统计对象是单位还是单笔。缺月、缺组或不相符时先按[结果核验](validation.md)处理。
 
-## 风险概览示例
+## 全量与子集共用明细
 
-以下为批量任务片段。将 analyses 合入同一次投递的任务，按真实字段替换。共享层提供平台摘要、来源等凭证信息，设 source_agg 为 detail、source_key 为经确认的行唯一键数组、measure 为星号、additive 为 true，单位沿用已核实的记录单位。示例假设这些列以及重要、负面两个值均已核实。
+以下为批量任务片段。将 analyses 合入同一次投递的任务，按真实字段替换。共享层提供平台摘要、来源等凭证信息，设 source_agg 为 detail、source_key 为经确认的行唯一键数组、measure 为星号、additive 为 true，单位沿用已核实的记录单位。前三项统计全量，后两项仅统计同时符合两个条件的子集。列名与枚举值仅作示意。
 
 ```json
 {
   "analyses": [
-    {"mode":"rank","dimension":"event_type"},
-    {"mode":"rank","dimension":"company_name"},
-    {"mode":"breakdown","dimensions":["importance","sentiment"]},
-    {"mode":"breakdown","dimensions":["company_name"],"where":{"importance":["重要"],"sentiment":["负面"]}},
-    {"mode":"breakdown","dimensions":["event_type","event_subtype"],"where":{"importance":["重要"],"sentiment":["负面"]}}
+    {"mode":"rank","dimension":"category"},
+    {"mode":"rank","dimension":"group"},
+    {"mode":"breakdown","dimensions":["level","label"]},
+    {"mode":"breakdown","dimensions":["group"],"where":{"level":["L1"],"label":["X"]}},
+    {"mode":"breakdown","dimensions":["category","subcategory"],"where":{"level":["L1"],"label":["X"]}}
   ]
 }
 ```
 
-breakdown 只对完整明细做记录计数。dimensions 指定分组列，where 在本地按精确值数组筛选，同列任选、跨列同时满足。每个任务分别保留完整来源行数 source_rows、子集条件 where、命中数 total 和各组计数 rows。指定期间时，先核验全文件唯一键和日期，再取 report_range 与 where 的交集。结果保留 period_field 和 report_range，不修改原文件或查询范围摘要。空子集返回空组，缺失分组值单列说明。子集只与同条件结果对账，不能当作全量。此模式供核对和表格使用，不直接交给绘图脚本。案件去重须另用已审业务键及获准计算方式。
+breakdown 只对完整明细做记录计数。dimensions 指定分组列，where 在本地按精确值数组筛选，同列任选、跨列同时满足。每个任务分别保留完整来源行数 source_rows、子集条件 where、命中数 total 和各组计数 rows。指定期间时，先核验全文件唯一键和日期，再取 report_range 与 where 的交集。结果保留 period_field 和 report_range，不修改原文件或查询范围摘要。空子集返回空组，缺失分组值单列说明。子集只与同条件结果对账，不能当作全量。此模式供核对和表格使用，不直接交给绘图脚本。对象去重须另用已审业务键及获准计算方式。
 
 ## 从同一文件切换分析维度
 
@@ -62,14 +62,14 @@ breakdown 只对完整明细做记录计数。dimensions 指定分组列，where
 |---|---|---|
 |按年月、类别分组的记录数|source_key 为 `["年月","类别"]`，source_agg 为 count，measure 为 `记录数`，dimension 为 `年月`，mode 为 trend，填写 range|按月合计后计算趋势|
 |同一分组文件|保留原始键、来源和度量，dimension 改为 `类别`，mode 改为 rank，含基期时按下节限定期间|按类别合计后计算排名和占比|
-|每笔一行的授权明细|source_key 为 `["流水号"]`，source_agg 为 detail，dimension 为 `单位`，measure 为 `金额`，mode 为 rank|按单位合计金额|
+|每笔一行的授权明细|source_key 为 `["记录编号"]`，source_agg 为 detail，dimension 为 `单位`，measure 为 `数值`，mode 为 rank|按单位汇总数值|
 |同一明细文件|保留 source_key 和 dimension，measure 改为 `*`，核对计数单位，按需设置 display_name|按单位统计记录行数|
 
 grain 保留原始粒度，展示时另说明汇总粒度。分组和唯一键保留原文，不自动去除首尾空格。脚本检查原始键非空且唯一，键重复时不能补造行号。星号仅统计明细行数。跨组去重、均值、比率、时点余额不能直接求和。脚本校验任务声明与输入结构，无法验证声明的真实性。智能体须把原请求和对应文件一并核对，依据指标卡确认可加范围，授权由服务端执行。
 
-## 不分组的总额与份数
+## 不分组的合计与计数
 
-只问总额或份数时直接无分组聚合。已有完整明细或同时需要逐笔分析时可复用文件。任务设 `mode: total`、`source_agg: detail`、`source_key: ["合同编号"]`、`additive: true`，按实际唯一键和原始度量替换。仅对范围完全一致、每个业务对象一行的记录使用。金额任务 measure 为原始金额列，计数任务为星号。省略 dimension，保留标题、单位、来源、粒度及平台摘要。执行下方受控文件命令，读取 total。record_count 是核验后的行数，不替代跨粒度去重。复合需求复用同一文件；已有同范围且可加的统计结果时不重复计算。
+只问合计或计数时直接无分组聚合。已有完整明细或同时需要逐笔分析时可复用文件。任务设 `mode: total`、`source_agg: detail`、`source_key: ["记录编号"]`、`additive: true`，按实际唯一键和原始度量替换。仅对范围完全一致、每个业务对象一行的记录使用。求和时 measure 为原始度量列，计数任务为星号。省略 dimension，保留标题、单位、来源、粒度及平台摘要。执行下方受控文件命令，读取 total。record_count 是核验后的行数，不替代跨粒度去重。复合需求复用同一文件；已有同范围且可加的统计结果时不重复计算。
 
 ## 同一文件含本期和比较期
 
@@ -88,7 +88,7 @@ grain 保留原始粒度，展示时另说明汇总粒度。分组和唯一键�
 python3 "$WEKNORA_SKILL_DIR/scripts/analyze.py" task.json result.json "$WEKNORA_SESSION_INPUT_DIR/response.json"
 ```
 
-**内联兼容方式**。仅适用于查询前已确认无文件能力、允许内联并可逐项核实的小规模结果。业务明细计算须使用受控文件；受控查询凭证不得改写为内嵌样本。获准转入沙箱时用 write_sandbox_file 写入下例内嵌格式。脚本无法确认转录数值正确，交付前重新比对原始值和关键合计，未能核实的衍生结果不发布。财务对账要求可靠传递或独立对账。过大、敏感、无法核验时保留已验证结果，不向模型索要凭据。
+**内联兼容方式**。仅适用于查询前已确认无文件能力、允许内联并可逐项核实的小规模结果。业务明细计算须使用受控文件；受控查询凭证不得改写为内嵌样本。获准转入沙箱时用 write_sandbox_file 写入下例内嵌格式。脚本无法确认转录数值正确，交付前重新比对原始值和关键合计，未能核实的衍生结果不发布。对账任务须可靠传递原值或独立核验。过大、敏感、无法核验时保留已验证结果，不向模型索要凭据。
 
 内嵌输入执行 `python3 "$WEKNORA_SKILL_DIR/scripts/analyze.py" task.json result.json`。两种输入方式只选一种，result.json 留在工作目录。分析成功后按用途选择绘图命令。
 
@@ -109,13 +109,13 @@ python3 "$WEKNORA_SKILL_DIR/scripts/visualize.py" result.json "${WEKNORA_SKILL_O
 ```json
 {
   "mode": "trend",
-  "title": "甲单位与华辰商贸｜2026 年 10–11 月有效合同金额",
-  "dimension": "签订月份",
-  "measure": "含税金额(sum)",
-  "display_name": "含税金额",
+  "title": "2026 年 10–11 月分月合计",
+  "dimension": "年月",
+  "measure": "数值(sum)",
+  "display_name": "数值",
   "unit": "元",
-  "source": "合同快照（演示） · 截至 2026-11-30",
-  "grain": "每个签订月一行，按 11 月末状态",
+  "source": "数据快照（演示） · 截至 2026-11-30",
+  "grain": "每月一行",
   "range": [
     "2026-10",
     "2026-11"
@@ -124,17 +124,17 @@ python3 "$WEKNORA_SKILL_DIR/scripts/visualize.py" result.json "${WEKNORA_SKILL_O
   "result": {
     "ok": true,
     "columns": [
-      "签订月份",
-      "含税金额(sum)"
+      "年月",
+      "数值(sum)"
     ],
     "rows": [
       {
-        "签订月份": "2026-10",
-        "含税金额(sum)": 1600000
+        "年月": "2026-10",
+        "数值(sum)": 1600000
       },
       {
-        "签订月份": "2026-11",
-        "含税金额(sum)": 2000000
+        "年月": "2026-11",
+        "数值(sum)": 2000000
       }
     ],
     "total_rows": 2,
