@@ -39,15 +39,15 @@
 
 ### 离线生成
 
-在 Skill 根目录执行。输入为已核验分析结果、已审核明细 JSON 或受控明细任务；`--response` 可直接读取受控明细并完成统计和穿透，`--detail` 与 `--response` 不能同时使用。独立明细与分析结果均须带相同的已核实 scope_hash 和 unit，配置 fields 仅可缩减交付列。线上优先走 --response，禁止手填摘要凑匹配。
+按[文件管理与交付](../SKILL.md)在本轮工作目录执行，按输入方式选用下列一条命令。输入为已核验分析结果、已审核明细 JSON 或受控明细任务；`--response` 可直接读取受控明细并完成统计和穿透，`--detail` 与 `--response` 不能同时使用。独立明细与分析结果均须带相同的已核实 scope_hash 和 unit，配置 fields 仅可缩减交付列。线上优先走 --response，禁止手填摘要凑匹配。
 
 ```text
-python scripts/dashboard.py 分析结果.json 企业驾驶舱.html --title "合同经营驾驶舱"
-python scripts/dashboard.py 驾驶舱分析结果.json 企业驾驶舱演示.html --title "合同经营驾驶舱" --detail 驾驶舱明细.json --config 驾驶舱配置.json
-python scripts/dashboard.py task.json 企业驾驶舱.html --response response.json --config 配置.json
+python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱.html" --title "合同经营驾驶舱"
+python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" 驾驶舱分析结果.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱演示.html" --title "合同经营驾驶舱" --detail 驾驶舱明细.json --config 驾驶舱配置.json
+python3 "$WEKNORA_SKILL_DIR/scripts/dashboard.py" task.json "${WEKNORA_SKILL_OUTPUT_DIR:?}/企业驾驶舱.html" --response "$WEKNORA_SESSION_INPUT_DIR/response.json" --config 配置.json
 ```
 
-**受控明细直接生成。** 主题确认后优先使用 `python scripts/dashboard.py task.json 企业驾驶舱.html --response response.json --config 配置.json`。复用[文件交接](processing.md)的单个分析任务和平台摘要。要求 source_agg 为 detail，source_key 为单一业务主键，配置另填 fields 白名单（如 `["合同编号","签订月份","单位","客商","含税金额"]`），含主键、分组、筛选、原始度量和必要期间列。星号计数自动生成记录数。月份为 YYYY-MM。趋势任务的 range 可包含基期，report_range 指定展示月份。基期供分析脚本计算比较值，HTML 仅嵌入展示期的获准明细，交互环比只比较当前可见的相邻月份。脚本核验原始文件、计算分组并逐组对账，模型不抄写原始记录。失败时停止，不切换为模型填数。
+**受控明细直接生成。** 主题确认后优先使用上面的 `--response` 命令，将示例路径替换为本次投递的完整 file_path 并加引号。复用[文件交接](processing.md)的单个分析任务和平台摘要。要求 source_agg 为 detail，source_key 为单一业务主键，配置另填 fields 白名单（如 `["合同编号","签订月份","单位","客商","含税金额"]`），含主键、分组、筛选、原始度量和必要期间列。星号计数自动生成记录数。月份为 YYYY-MM。趋势任务的 range 可包含基期，report_range 指定展示月份。基期供分析脚本计算比较值，HTML 仅嵌入展示期的获准明细，交互环比只比较当前可见的相邻月份。脚本核验原始文件、计算分组并逐组对账，模型不抄写原始记录。失败时停止，不切换为模型填数。
 
 配置示例
 

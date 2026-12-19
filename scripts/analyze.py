@@ -34,7 +34,7 @@ def month_bounds(task):
 
 
 def period_label(value, task):
-    if task.get("period_field", task["dimension"]) == "period_start":
+    if task.get("period_field", task.get("dimension")) == "period_start":
         bucket = task.get("time_bucket", {})
         if not isinstance(bucket, dict) or bucket.get("grain") != "month" or not task.get("business_timezone"):
             raise ValueError("分桶趋势需要原请求月粒度和已核实的业务时区")
@@ -50,6 +50,19 @@ def period_label(value, task):
             raise ValueError("明细时间列须为有效的 YYYY-MM 或 YYYY-MM-DD，时间戳须先按业务时区核实")
         return value[:7]
     return value
+
+
+def checked_month(value, task, start, end):
+    label = period_label(value, task)
+    month = month_id(label)
+    if not start <= month <= end:
+        raise ValueError("时间范围与数据不一致")
+    return label, month
+
+
+def period_coverage(task, first, last, observed):
+    missing = [f"{i // 12:04}-{i % 12 + 1:02}" for i in range(first, last + 1) if i not in observed]
+    return dict(period_field=task["period_field"], report_range=task["report_range"], missing=missing)
 
 
 def trend(values, task):
@@ -119,6 +132,8 @@ def verify_receipt(task):
         if not receipt.get(key) or task.get(key) != receipt[key]:
             raise ValueError("任务与查询凭证不匹配 " + key)
     measure = task["measure"]
+    if measure == "*" and "*" not in receipt["source_units"]:
+        raise ValueError("查询凭证缺少逐行计数单位，不能使用星号计数")
     if receipt["source_units"].get(measure) != task["unit"]:
         raise ValueError("原始度量或单位不匹配，换算仅用于展示")
     detail = receipt["operation"] == "detail"
@@ -126,6 +141,8 @@ def verify_receipt(task):
     if keys != receipt["source_key"] or detail != (task.get("source_agg") == "detail"):
         raise ValueError("原始键或数据来源不匹配")
     if not detail:
+        if task.get("time_bucket") != receipt["request"].get("time_bucket"):
+            raise ValueError("时间分桶与查询凭证不匹配")
         aggs = {("记录数" if m["field"] == "*" else m["field"]+"("+m["agg"]+")"):m["agg"]
                 for m in receipt["request"]["metrics"]}
         agg = aggs.get(measure)
@@ -140,6 +157,21 @@ def verify_receipt(task):
     return provenance
 
 
+def unique_rows(data, keys):
+    columns = set(data["columns"])
+    seen = set()
+    for row in data["rows"]:
+        if not isinstance(row, dict) or not columns <= row.keys():
+            raise ValueError("响应行缺少声明列")
+        key = tuple(str(row[k]) for k in keys)
+        if any(row[k] is None or not str(row[k]).strip() for k in keys):
+            raise ValueError("原始键为空")
+        if key in seen:
+            raise ValueError("原始键重复，请核对粒度")
+        seen.add(key)
+        yield row
+
+
 def breakdown(task, provenance):
     """Count complete detail rows by exact field combinations after local selection."""
     data = task["result"]
@@ -147,7 +179,7 @@ def breakdown(task, provenance):
     if (task.get("source_agg") != "detail" or task.get("measure") != "*" or task.get("additive") is not True
             or not isinstance(keys, list) or not keys or not isinstance(groups, list) or not groups
             or not isinstance(where, dict) or not isinstance(data["columns"], list)
-            or any(k in task for k in ("dimension", "expected_total", "report_range", "period_field", "compare_months"))):
+            or any(k in task for k in ("dimension", "expected_total", "compare_months"))):
         raise ValueError("交叉计数须使用完整明细、唯一键和分组字段")
     if (any(not isinstance(f, str) or not f or data["columns"].count(f) != 1 for f in keys + groups + list(where))
             or len(set(keys)) != len(keys) or len(set(groups)) != len(groups)):
@@ -156,19 +188,28 @@ def breakdown(task, provenance):
         if not isinstance(values, list) or not values or any(
                 v is None or isinstance(v, (dict, list, bool)) or not str(v).strip() for v in values):
             raise ValueError("本地筛选须使用非空的精确值数组")
-    seen, counts = set(), {}
-    for row in data["rows"]:
-        key = tuple(str(row[k]).strip() for k in keys)
-        if not all(key) or any(row[k] is None for k in keys) or key in seen:
-            raise ValueError("原始键为空或重复")
-        seen.add(key)
+    period = task.get("period_field")
+    if "period_field" in task or "report_range" in task:
+        if not period or data["columns"].count(period) != 1 or "report_range" not in task:
+            raise ValueError("分期交叉计数需同时指定有效的 period_field 和 report_range")
+        start, end, first, last = month_bounds(task)
+        observed = set()
+    counts = {}
+    for row in unique_rows(data, keys):
+        if period:
+            _, month = checked_month(row[period], task, start, end)
+            if not first <= month <= last:
+                continue
+            observed.add(month)
         if any(row[f] not in values for f, values in where.items()):
             continue
         group = tuple(row[f] for f in groups)
         counts[group] = counts.get(group, 0) + 1
     result = {k: task[k] for k in ("mode", "title", "unit", "source", "grain", "measure", "dimensions")}
     result.update(provenance)
-    return dict(result, where=where, source_rows=len(seen), total=sum(counts.values()),
+    if period:
+        result.update(period_coverage(task, first, last, observed))
+    return dict(result, where=where, source_rows=data["total_rows"], total=sum(counts.values()),
                 rows=[{"group": dict(zip(groups, group)), "value": count}
                       for group, count in sorted(counts.items(), key=lambda item: -item[1])])
 
@@ -216,8 +257,8 @@ def model_objects(task):
         provenance = verify_receipt(dict(task, measure=field, unit=unit, additive=False))
     objects = {}
     for row in data["rows"]:
-        label = str(row[x]).strip()
-        if row[x] is None or not label or label in objects:
+        label = str(row[x])
+        if row[x] is None or not label.strip() or label in objects:
             raise ValueError("对象标识为空或重复，请核对粒度")
         vector = [float(str(row[f])) for f in features]
         if not all(map(math.isfinite, vector)):
@@ -334,33 +375,28 @@ def analyze(task):
         if not period or "report_range" not in task or period == y:
             raise ValueError("分期排名和统计需同时指定年月列 period_field 和 report_range")
         start, end, first, last = month_bounds(task)
+        observed = set()
         required.append(period)
     if (not isinstance(data["columns"], list) or x == y
             or any(data["columns"].count(k) != 1 for k in required)):
         raise ValueError("原始键、分组与度量列必须存在且唯一")
-    seen = set()
     values = {}
-    for row in data["rows"]:
-        if any(row[k] is None or not str(row[k]).strip() for k in keys + [x]):
-            raise ValueError("原始键或分组为空")
-        key = tuple(str(row[k]).strip() for k in keys)
-        if key in seen:
-            raise ValueError("原始键重复，请核对粒度")
-        seen.add(key)
+    for row in unique_rows(data, keys):
+        if row[x] is None or not str(row[x]).strip():
+            raise ValueError("分组为空")
         # Trend needs the baseline. Other modes must filter before regrouping.
         if period and task["mode"] != "trend":
-            label_month = period_label(row[period], task)
-            month = month_id(label_month)
-            if not start <= month <= end:
-                raise ValueError("时间范围与数据不一致")
+            label_month, month = checked_month(row[period], task, start, end)
             if task["mode"] == "variance":
                 if label_month not in pair:
                     if "compare_months" not in task:
                         raise ValueError("多月文件须明确指定比较月份")
                     continue
-            elif not first <= month <= last:
+            elif first <= month <= last:
+                observed.add(month)
+            else:
                 continue
-        label = None if task["mode"] == "total" else str(row[x]).strip()
+        label = None if task["mode"] == "total" else str(row[x])
         if task["mode"] == "trend":
             label = period_label(label, task)
         elif task["mode"] == "variance":
@@ -381,18 +417,20 @@ def analyze(task):
         del result["dimension"]
         if "expected_total" in task and values[None] != Decimal(str(task["expected_total"])):
             raise ValueError("明细与同范围汇总不一致")
-        return dict(result, total=values[None], record_count=len(seen))
+        return dict(result, total=values[None], record_count=data["total_rows"])
+    if task.get("display_name"):
+        result["display_name"] = task["display_name"]
     if task["mode"] == "variance":
         result.update(variance(values, dict(task, range=pair)))
         return result
-    if task.get("display_name"):
-        result["display_name"] = task["display_name"]
     if task["mode"] == "trend":
         result["rows"] = trend(values, task)
         if all(row["value"] is None for row in result["rows"]):
             raise ValueError("展示区间没有数据")
         result["missing"] = [r["label"] for r in result["rows"] if r["value"] is None]
         return result
+    if period:
+        result.update(period_coverage(task, first, last, observed))
     total = sum(numbers)
     if task["additive"]:
         result["total"] = total

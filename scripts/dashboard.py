@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 
-def prepare_detail(detail, data):
+def prepare_detail(detail, data, *, count_rows):
     fields = detail["fields"]
     key, group, value = detail["key"], data["dimension"], detail["value"]
     period = detail.get("period") if data["mode"] == "variance" else None
@@ -27,18 +27,20 @@ def prepare_detail(detail, data):
         if any(not isinstance(row.get(f), (str, int, Decimal)) or isinstance(row[f], bool)
                or not str(row[f]).strip() for f in required):
             raise ValueError("关键字段缺失或类型错误")
-        identifier = str(row[key]).strip()
+        identifier = str(row[key])
         if identifier in seen:
             raise ValueError("明细唯一键重复")
         seen.add(identifier)
-        bucket = (str(row[group]).strip(), str(row[period]).strip() if period else None)
+        bucket = (str(row[group]), str(row[period]) if period else None)
         amount = Decimal(str(row[value]))
         if not amount.is_finite() or bucket not in expected:
             raise ValueError("明细数值无效或超出报表范围")
+        if count_rows and amount != 1:
+            raise ValueError("逐行计数时每条明细的计数必须为 1")
         totals[bucket] = totals.get(bucket, 0) + amount
         if any(isinstance(row.get(f), (list, dict)) for f in fields):
             raise ValueError("交付列仅允许标量")
-        records.append([str(row[f]).strip() if row.get(f) is not None else "" for f in fields])
+        records.append([str(row[f]) if row.get(f) is not None else "" for f in fields])
     if totals != expected:
         raise ValueError("明细与报告分组金额或期间不一致")
     return dict(fields=fields, records=records, value=value, period=period)
@@ -106,7 +108,7 @@ def render(report, title, logo=None, detail=None, config=None):
             if not isinstance(subset, list) or any(f not in detail["fields"] for f in subset):
                 raise ValueError("配置不得扩大明细可交付字段")
             detail = dict(detail, fields=subset)
-        info = data["detail"] = prepare_detail(detail, data)
+        info = data["detail"] = prepare_detail(detail, data, count_rows=report["measure"] == "*")
         allowed.update(set(info["fields"]) - {info["value"], info["period"]})
     filters = config.get("filters", [data["dimension"]])
     if not isinstance(filters, list) or not set(filters) <= allowed:
